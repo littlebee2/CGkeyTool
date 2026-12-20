@@ -1,0 +1,16 @@
+mainmenu "RT-Thread Configuration"
+
+BSP_DIR := .
+
+# 独立 BSP 工程：RT-Thread 源码树位于相邻目录
+RTT_DIR := ../rt-thread-master/rt-thread-master
+
+PKGS_DIR := packages
+
+source "$(RTT_DIR)/Kconfig"
+osource "$(PKGS_DIR)/Kconfig"
+rsource "libraries/Kconfig"
+
+if !RT_USING_NANO
+rsource "board/Kconfig"
+endif

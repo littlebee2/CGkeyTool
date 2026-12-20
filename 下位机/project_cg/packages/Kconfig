@@ -1,0 +1,81 @@
+# RT-Thread packages Kconfig
+# 由 env 工具 `pkgs --update` 生成的最小版本，用于独立工程离线编译。
+# 声明本 BSP 依赖的三个软件包，使其配置符号可被 RT-Thread Kconfig 系统识别。
+
+menu "RT-Thread online packages"
+
+menu "system packages"
+
+menu "CMSIS: ARM Cortex-M Microcontroller Software Interface Standard"
+    config PKG_USING_CMSIS_CORE
+        bool "CMSIS Core"
+        default n
+    if PKG_USING_CMSIS_CORE
+        config PKG_USING_CMSIS_CORE_LATEST_VERSION
+            bool "Using latest version"
+            default y
+        config PKG_CMSIS_CORE_PATH
+            string
+            default "/packages/system/CMSIS/CMSIS-Core"
+        config PKG_CMSIS_CORE_VER
+            string
+            default "latest"
+    endif
+endmenu
+
+endmenu
+
+menu "peripheral libraries and drivers"
+
+menu "easyblink: Blink the LED easily and use a little RAM"
+    config PKG_USING_EASYBLINK
+        bool "easyblink: Blink the LED easily and use a little RAM"
+        default n
+    if PKG_USING_EASYBLINK
+        config PKG_EASYBLINK_MAX_LED_NUMS
+            int "Setting the max LED nums"
+            range 1 32
+            default 2
+        config PKG_EASYBLINK_USING_MSH_CMD
+            bool "Blink led on console to test"
+            default n
+    endif
+endmenu
+
+menu "HAL & SDK Drivers"
+    menu "STM32 HAL & SDK Drivers"
+        config PKG_USING_STM32F4_HAL_DRIVER
+            bool "STM32F4 HAL Driver"
+            default n
+        if PKG_USING_STM32F4_HAL_DRIVER
+            config PKG_USING_STM32F4_HAL_DRIVER_LATEST_VERSION
+                bool "Using latest version"
+                default y
+            config PKG_STM32F4_HAL_DRIVER_PATH
+                string
+                default "/packages/peripherals/hal-sdk/stm32/stm32f4_hal_driver"
+            config PKG_STM32F4_HAL_DRIVER_VER
+                string
+                default "latest"
+        endif
+
+        config PKG_USING_STM32F4_CMSIS_DRIVER
+            bool "STM32F4 CMSIS Driver"
+            default n
+        if PKG_USING_STM32F4_CMSIS_DRIVER
+            config PKG_USING_STM32F4_CMSIS_DRIVER_LATEST_VERSION
+                bool "Using latest version"
+                default y
+            config PKG_STM32F4_CMSIS_DRIVER_PATH
+                string
+                default "/packages/peripherals/hal-sdk/stm32/stm32f4_cmsis_driver"
+            config PKG_STM32F4_CMSIS_DRIVER_VER
+                string
+                default "latest"
+        endif
+    endmenu
+endmenu
+
+endmenu
+
+endmenu
