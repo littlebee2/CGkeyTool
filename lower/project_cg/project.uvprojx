@@ -340,7 +340,7 @@
               <MiscControls>-Wno-padded -Wno-c99-extensions -Wno-variadic-macros -Wno-macro-redefined -Wno-dollar-in-identifier-extension -Wno-undef -Wno-extra-semi -Wno-sign-conversion -Wno-sign-compare -Wno-cast-align -Wno-cast-qual -Wno-comment -Wno-missing-prototypes -Wno-missing-variable-declarations -Wno-missing-noreturn -Wno-unused-parameter -Wno-unused-variable -Wno-implicit-int-conversion -Wno-c99-designator -Wno-extra-semi-stmt -Wno-gnu-zero-variadic-macro-arguments -Wno-declaration-after-statement -Wno-cast-function-type -Wno-long-long -Wno-shadow -Wno-shorten-64-to-32 -Wno-implicit-fallthrough -Wno-bad-function-cast -Wno-gcc-compat -Wno-float-equal -Wno-covered-switch-default -Wno-tautological-constant-out-of-range-compare -Wno-implicit-function-declaration -Wno-gnu-statement-expression -Wno-gnu-label-as-value -Wno-date-time -Wno-tautological-type-limit-compare -Wno-switch-enum -Wno-conditional-uninitialized -Wno-comma -Wno-char-subscripts</MiscControls>
               <Define>__RTTHREAD__, __CLK_TCK=RT_TICK_PER_SECOND, USE_HAL_DRIVER, RT_USING_ARMLIBC, STM32F429xx, __STDC_LIMIT_MACROS, RT_USING_LIBC</Define>
               <Undefine></Undefine>
-              <IncludePath>.;applications;board;board\CubeMX_Config\Inc;..\rt-thread-master\rt-thread-master\include;..\rt-thread-master\rt-thread-master\libcpu\arm\common;..\rt-thread-master\rt-thread-master\libcpu\arm\cortex-m4;..\rt-thread-master\rt-thread-master\components\drivers\include;..\rt-thread-master\rt-thread-master\components\drivers\smp_call;..\rt-thread-master\rt-thread-master\components\finsh;..\rt-thread-master\rt-thread-master\components\libc\compilers\common\include;..\rt-thread-master\rt-thread-master\components\libc\compilers\common\extension;..\rt-thread-master\rt-thread-master\components\libc\compilers\common\extension\fcntl\octal;..\rt-thread-master\rt-thread-master\components\libc\posix\io\epoll;..\rt-thread-master\rt-thread-master\components\libc\posix\io\eventfd;..\rt-thread-master\rt-thread-master\components\libc\posix\io\poll;..\rt-thread-master\rt-thread-master\components\libc\posix\ipc;..\rt-thread-master\rt-thread-master\components\net\utest;libraries\HAL_Drivers\drivers;libraries\HAL_Drivers\drivers\config;libraries\HAL_Drivers;packages\CMSIS-Core-latest\Include;packages\stm32f4_cmsis_driver-latest\Include;packages\stm32f4_hal_driver-latest\Inc;packages\stm32f4_hal_driver-latest\Inc\Legacy;packages\easyblink-latest</IncludePath>
+              <IncludePath>.;applications;board;board\CubeMX_Config\Inc;..\..\..\rt-thread-master\rt-thread-master\include;..\..\..\rt-thread-master\rt-thread-master\libcpu\arm\common;..\..\..\rt-thread-master\rt-thread-master\libcpu\arm\cortex-m4;..\..\..\rt-thread-master\rt-thread-master\components\drivers\include;..\..\..\rt-thread-master\rt-thread-master\components\drivers\smp_call;..\..\..\rt-thread-master\rt-thread-master\components\finsh;..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\include;..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\extension;..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\extension\fcntl\octal;..\..\..\rt-thread-master\rt-thread-master\components\libc\posix\io\epoll;..\..\..\rt-thread-master\rt-thread-master\components\libc\posix\io\eventfd;..\..\..\rt-thread-master\rt-thread-master\components\libc\posix\io\poll;..\..\..\rt-thread-master\rt-thread-master\components\libc\posix\ipc;..\..\..\rt-thread-master\rt-thread-master\components\net\utest;libraries\HAL_Drivers\drivers;libraries\HAL_Drivers\drivers\config;libraries\HAL_Drivers;packages\CMSIS-Core-latest\Include;packages\stm32f4_cmsis_driver-latest\Include;packages\stm32f4_hal_driver-latest\Inc;packages\stm32f4_hal_driver-latest\Inc\Legacy;packages\easyblink-latest</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -389,6 +389,11 @@
               <FileType>1</FileType>
               <FilePath>applications\main.c</FilePath>
             </File>
+            <File>
+              <FileName>cmt2300a_device.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\cmt2300a_device.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -397,27 +402,27 @@
             <File>
               <FileName>atomic_arm.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\libcpu\arm\common\atomic_arm.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\libcpu\arm\common\atomic_arm.c</FilePath>
             </File>
             <File>
               <FileName>div0.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\libcpu\arm\common\div0.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\libcpu\arm\common\div0.c</FilePath>
             </File>
             <File>
               <FileName>showmem.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\libcpu\arm\common\showmem.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\libcpu\arm\common\showmem.c</FilePath>
             </File>
             <File>
               <FileName>context_rvds.S</FileName>
               <FileType>2</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\libcpu\arm\cortex-m4\context_rvds.S</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\libcpu\arm\cortex-m4\context_rvds.S</FilePath>
             </File>
             <File>
               <FileName>cpuport.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\libcpu\arm\cortex-m4\cpuport.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\libcpu\arm\cortex-m4\cpuport.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -427,62 +432,62 @@
             <File>
               <FileName>device.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\drivers\core\device.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\drivers\core\device.c</FilePath>
             </File>
             <File>
               <FileName>completion_comm.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\drivers\ipc\completion_comm.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\drivers\ipc\completion_comm.c</FilePath>
             </File>
             <File>
               <FileName>completion_up.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\drivers\ipc\completion_up.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\drivers\ipc\completion_up.c</FilePath>
             </File>
             <File>
               <FileName>condvar.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\drivers\ipc\condvar.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\drivers\ipc\condvar.c</FilePath>
             </File>
             <File>
               <FileName>dataqueue.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\drivers\ipc\dataqueue.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\drivers\ipc\dataqueue.c</FilePath>
             </File>
             <File>
               <FileName>pipe.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\drivers\ipc\pipe.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\drivers\ipc\pipe.c</FilePath>
             </File>
             <File>
               <FileName>ringblk_buf.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\drivers\ipc\ringblk_buf.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\drivers\ipc\ringblk_buf.c</FilePath>
             </File>
             <File>
               <FileName>ringbuffer.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\drivers\ipc\ringbuffer.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\drivers\ipc\ringbuffer.c</FilePath>
             </File>
             <File>
               <FileName>waitqueue.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\drivers\ipc\waitqueue.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\drivers\ipc\waitqueue.c</FilePath>
             </File>
             <File>
               <FileName>workqueue.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\drivers\ipc\workqueue.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\drivers\ipc\workqueue.c</FilePath>
             </File>
             <File>
               <FileName>dev_pin.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\drivers\pin\dev_pin.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\drivers\pin\dev_pin.c</FilePath>
             </File>
             <File>
               <FileName>dev_serial.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\drivers\serial\dev_serial.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\drivers\serial\dev_serial.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -537,22 +542,22 @@
             <File>
               <FileName>shell.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\finsh\shell.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\finsh\shell.c</FilePath>
             </File>
             <File>
               <FileName>msh.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\finsh\msh.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\finsh\msh.c</FilePath>
             </File>
             <File>
               <FileName>msh_parse.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\finsh\msh_parse.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\finsh\msh_parse.c</FilePath>
             </File>
             <File>
               <FileName>cmd.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\finsh\cmd.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\finsh\cmd.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -562,7 +567,7 @@
             <File>
               <FileName>clock.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\clock.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\clock.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -618,7 +623,7 @@
             <File>
               <FileName>components.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\components.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\components.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -674,7 +679,7 @@
             <File>
               <FileName>cpu_up.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\cpu_up.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\cpu_up.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -730,7 +735,7 @@
             <File>
               <FileName>defunct.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\defunct.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\defunct.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -786,7 +791,7 @@
             <File>
               <FileName>idle.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\idle.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\idle.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -842,7 +847,7 @@
             <File>
               <FileName>ipc.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\ipc.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\ipc.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -898,7 +903,7 @@
             <File>
               <FileName>irq.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\irq.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\irq.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -954,7 +959,7 @@
             <File>
               <FileName>kservice.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\kservice.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\kservice.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -1010,7 +1015,7 @@
             <File>
               <FileName>mem.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\mem.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\mem.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -1066,7 +1071,7 @@
             <File>
               <FileName>mempool.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\mempool.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\mempool.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -1122,7 +1127,7 @@
             <File>
               <FileName>object.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\object.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\object.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -1178,7 +1183,7 @@
             <File>
               <FileName>scheduler_comm.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\scheduler_comm.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\scheduler_comm.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -1234,7 +1239,7 @@
             <File>
               <FileName>scheduler_up.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\scheduler_up.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\scheduler_up.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -1290,7 +1295,7 @@
             <File>
               <FileName>thread.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\thread.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\thread.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -1346,7 +1351,7 @@
             <File>
               <FileName>timer.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\timer.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\timer.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>
@@ -1407,67 +1412,67 @@
             <File>
               <FileName>syscall_mem.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\libc\compilers\armlibc\syscall_mem.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\armlibc\syscall_mem.c</FilePath>
             </File>
             <File>
               <FileName>syscalls.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\libc\compilers\armlibc\syscalls.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\armlibc\syscalls.c</FilePath>
             </File>
             <File>
               <FileName>cctype.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\libc\compilers\common\cctype.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\cctype.c</FilePath>
             </File>
             <File>
               <FileName>cstdlib.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\libc\compilers\common\cstdlib.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\cstdlib.c</FilePath>
             </File>
             <File>
               <FileName>cstring.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\libc\compilers\common\cstring.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\cstring.c</FilePath>
             </File>
             <File>
               <FileName>ctime.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\libc\compilers\common\ctime.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\ctime.c</FilePath>
             </File>
             <File>
               <FileName>cunistd.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\libc\compilers\common\cunistd.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\cunistd.c</FilePath>
             </File>
             <File>
               <FileName>cwchar.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\components\libc\compilers\common\cwchar.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\cwchar.c</FilePath>
             </File>
             <File>
               <FileName>kerrno.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\klibc\kerrno.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\klibc\kerrno.c</FilePath>
             </File>
             <File>
               <FileName>kstdio.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\klibc\kstdio.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\klibc\kstdio.c</FilePath>
             </File>
             <File>
               <FileName>kstring.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\klibc\kstring.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\klibc\kstring.c</FilePath>
             </File>
             <File>
               <FileName>rt_vsnprintf_tiny.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\klibc\rt_vsnprintf_tiny.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\klibc\rt_vsnprintf_tiny.c</FilePath>
             </File>
             <File>
               <FileName>rt_vsscanf.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\rt-thread-master\rt-thread-master\src\klibc\rt_vsscanf.c</FilePath>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\src\klibc\rt_vsscanf.c</FilePath>
             </File>
           </Files>
         </Group>

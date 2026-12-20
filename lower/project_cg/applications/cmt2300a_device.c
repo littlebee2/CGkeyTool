@@ -400,7 +400,7 @@ static void dwt_init(void)
 }
 
 /* ISR 入队（极速内联） */
-static inline void edge_push(struct cmt2300a_dev *d, rt_uint32_t ts, rt_uint8_t lv)
+rt_inline void edge_push(struct cmt2300a_dev *d, rt_uint32_t ts, rt_uint8_t lv)
 {
     rt_uint16_t w = d->wr;
     rt_uint16_t n = (w + 1u) & EDGE_BUF_MASK;
@@ -552,7 +552,7 @@ static rt_err_t cmt_close(rt_device_t dev)
 }
 
 /* read：解码线程从本设备的缓冲取边沿事件（非阻塞） */
-static rt_size_t cmt_read(rt_device_t dev, rt_off_t pos, void *buffer, rt_size_t size)
+static rt_ssize_t cmt_read(rt_device_t dev, rt_off_t pos, void *buffer, rt_size_t size)
 {
     struct cmt2300a_dev *d = (struct cmt2300a_dev *)dev;
     edge_t *out = (edge_t *)buffer;
@@ -638,15 +638,8 @@ static rt_err_t cmt_control(rt_device_t dev, int cmd, void *args)
     return ret;
 }
 
-static const struct rt_device_ops cmt_ops = {
-    cmt_init,
-    cmt_open,
-    cmt_close,
-    cmt_read,
-    RT_NULL,          /* write */
-    RT_NULL,          /* flush */
-    cmt_control,
-};
+/* 说明：本工程 rtconfig.h 未使能 RT_USING_DEVICE_OPS，
+ * struct rt_device 使用旧式函数指针成员（见 rtdef.h），不设 ops 表。 */
 
 /* ============================================================
  * 解码线程 ×1：取参数快照 -> 读 3 路边沿 -> 纯解码，不碰 SPI
@@ -722,7 +715,7 @@ rt_err_t cmt2300a_post_config(rt_uint8_t ch, int cmd,
 /* ============================================================
  * 默认弱实现
  * ============================================================ */
-RT_WEAK void cmt_on_edge(rt_uint8_t ch, rt_uint8_t rising, rt_uint32_t width_us,
+rt_weak void cmt_on_edge(rt_uint8_t ch, rt_uint8_t rising, rt_uint32_t width_us,
                          const struct cmt_decode_param *param)
 {
     /* 用户重写：用 param->baud 算 bit，param->header 做帧同步 */
@@ -749,8 +742,14 @@ int cmt2300a_device_init(void)
         cmt_dev[i].ch = i;
         cmt_dev[i].cs_pin  = (i == 0u) ? CMT_CH0_CS_PIN  : (i == 1u) ? CMT_CH1_CS_PIN  : CMT_CH2_CS_PIN;
         cmt_dev[i].fcs_pin = (i == 0u) ? CMT_CH0_FCS_PIN : (i == 1u) ? CMT_CH1_FCS_PIN : CMT_CH2_FCS_PIN;
+        /* 旧式设备接口：直接挂函数指针（本工程未使能 RT_USING_DEVICE_OPS） */
         cmt_dev[i].parent.type       = RT_Device_Class_Miscellaneous;
-        cmt_dev[i].parent.ops        = &cmt_ops;
+        cmt_dev[i].parent.init       = cmt_init;
+        cmt_dev[i].parent.open       = cmt_open;
+        cmt_dev[i].parent.close      = cmt_close;
+        cmt_dev[i].parent.read       = cmt_read;
+        cmt_dev[i].parent.write      = RT_NULL;
+        cmt_dev[i].parent.control    = cmt_control;
         cmt_dev[i].parent.user_data  = (void *)(rt_uint32_t)i;
         rt_device_register(&cmt_dev[i].parent, names[i], RT_DEVICE_FLAG_RDONLY);
         rt_device_init(&cmt_dev[i].parent);
