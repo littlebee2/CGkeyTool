@@ -149,6 +149,9 @@
 #define ULOG_LINE_BUF_SIZE       128
 #define ULOG_FILTER_TAG_MAX_LEN  23
 #define ULOG_FILTER_KW_MAX_LEN   15
+/* 运行时日志过滤：启用 ulog_lvl / ulog_tag_lvl / ulog_tag / ulog_kw 等 msh 命令 */
+#define ULOG_USING_FILTER
+#define ULOG_USING_FINSH_CMD
 /* 可选：输出文件名/函数名/行号（去掉注释即可） */
 /* #define ULOG_USING_OUTPUT_FILE */
 /* #define ULOG_USING_OUTPUT_FUNC */

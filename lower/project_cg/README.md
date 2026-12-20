@@ -104,6 +104,8 @@ ulog 已接入 Keil 工程的 `Utilities` 组（`ulog.c` + `backend/console_be.c
 | `ULOG_BACKEND_USING_CONSOLE` | 控制台后端，用 `rt_kputs` 输出 |
 | `ULOG_OUTPUT_LVL` | 全局输出级别：`LOG_LVL_DBG/INFO/WARNING/ERROR` |
 | `ULOG_LINE_BUF_SIZE` | 单行日志缓冲字节数 |
+| `ULOG_USING_FILTER` | 运行时过滤（级别/tag/关键字），**过滤命令的前提** |
+| `ULOG_USING_FINSH_CMD` | 导出 `ulog_lvl` 等 msh 命令（依赖 FILTER + FINSH） |
 | `ULOG_USING_OUTPUT_FILE/FUNC/LINE` | 可选：附加文件名/函数名/行号 |
 | `ULOG_USING_COLOR` | 可选：ANSI 颜色输出 |
 
@@ -119,6 +121,25 @@ LOG_I("info");
 LOG_W("warning");
 LOG_E("error");
 ```
+
+### 运行时过滤日志（msh 命令，无需重新编译）
+
+已开启 `ULOG_USING_FILTER` + `ULOG_USING_FINSH_CMD`，可在 `msh >` 里临时过滤日志，
+避免刷屏。level 取值：`0`=静默、`3`=错误、`4`=警告、`6`=信息、`7`=调试（全部）。
+
+```
+ulog_lvl 0                # 关闭全部日志（运行时）
+ulog_lvl 7                # 打开全部日志
+ulog_lvl 4                # 只输出警告及以上
+ulog_tag_lvl wifi 0       # 关闭 tag=wifi 模块的日志
+ulog_tag_lvl wifi 7       # 恢复某模块全部日志
+ulog_tag <tag>            # 按 tag 过滤
+ulog_kw <keyword>         # 按关键字过滤
+ulog_be_lvl console 4     # 按后端过滤
+ulog_filter               # 查看当前过滤设置
+```
+
+这是**运行时**过滤，掉电后失效；若要永久减小固件/彻底关闭日志，用下面的屏蔽方法（编译级）。
 
 ### 如何屏蔽 ulog（关闭日志、减小固件）
 
@@ -136,15 +157,30 @@ LOG_E("error");
    - 未定义时 → 自动降级为传统 `rt_kprintf` 输出（受 `DBG_LVL` 控制）。
    所以业务里的 `LOG_D(...)` 不会编译报错，只是改走串口 printf。
 
-> 注：屏蔽后若想彻底减小固件，还可在 Keil 工程里移除 `Utilities` 组；但仅注释宏已足够，
-> 空目标文件不会产生代码。若你的业务代码直接 `#include <ulog.h>` 而非 `<rtdbg.h>`，
+> 注：`ULOG_USING_FILTER` / `ULOG_USING_FINSH_CMD` 等子宏都写在 `#ifdef RT_USING_ULOG` 内，
+> 注释总开关后它们自动失效，无需单独关闭。若你的业务代码直接 `#include <ulog.h>` 而非 `<rtdbg.h>`，
 > 屏蔽后需一并改为包含 `<rtdbg.h>`（ulog.h 头本身可包含，但失去总开关保护）。
 
-验证：`UV4.exe -j0 -b project.uvprojx` 编译通过，`rtthread.bin` 生成（实测两种配置均 0 Error / 0 Warning）：
+验证：`UV4.exe -j0 -b project.uvprojx` 编译通过，`rtthread.bin` 生成（实测均 0 Error / 0 Warning）：
 
 | 配置 | Code | RO-data | ROM 总计 |
 | :--- | :--- | :--- | :--- |
-| 启用 ulog | 55562 | 7714 | 62.00 KB |
+| 启用 ulog + 运行时过滤 | 57366 | 8346 | 约 64 KB |
+| 启用 ulog（无过滤） | 55562 | 7714 | 62.00 KB |
 | 屏蔽 ulog（`RT_USING_ULOG` 注释） | 53570 | 7570 | 59.91 KB |
 
-屏蔽 ulog 约省 2KB 固件。
+## JLink 下载/调试（已配置）
+
+工程调试器已从 ULINK 切到 **JLink**（J-Link/J-Trace Cortex）：
+- `project.uvprojx`：`<DllOption>` 的 `TargetDllName=JL2CM3.DLL`、`TargetDlgDll=TJLINKCM3.dll`，
+  `<DebugOption>` 的 `Driver=Segger\JL2CM3.dll`；
+- `project.uvoptx`：`<pMon>Segger\JL2CM3.dll</pMon>` + `JL2CM3` 注册表项（通用参数，无写死序列号）。
+- JLink 驱动已安装：`D:/Keil_v5/ARM/Segger/`。
+
+用法：Keil 里点 Download(F8) 烧录，或 Debug(F5) 进入调试。SWD 接线：
+`SWDIO`/`SWCLK`/`GND`（+ `VCC` 可选，若由 JLink 供电）。若连接失败，在
+`Options for Target → Debug → Settings` 里确认 SWD 速率/设备为 STM32F429IGTx。
+
+> 说明：**编译**（F7 / `UV4.exe -b`）用的是 armclang，与调试器无关；JLink 只影响**下载/调试**。
+> Flash 下载算法 `<FlashDriverDll>UL2CM3(...)</FlashDriverDll>` 保持不变是 Keil 正常做法
+> （JLink 通过 `UseTargetDll=1` 使用目标 Flash 算法）。
