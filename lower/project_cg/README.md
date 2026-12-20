@@ -68,7 +68,8 @@ RTT_ROOT=../rt-thread-master/rt-thread-master python -m SCons --target=mdk5
 ```
 
 > 修改时钟/引脚后改 `board/board.c`、`board/CubeMX_Config/Src/stm32f4xx_hal_msp.c`、`applications/main.c`。
-> `rtconfig.h` 由 `.config` 生成，请勿手工编辑。
+> `rtconfig.h` 可由 `.config` 经 `--pyconfig-silent` 生成；但 Keil 工程编译直接用本目录下的 `rtconfig.h`，
+> 若手工改动（如开关 ulog），注意不要再跑生成命令覆盖，或同步改 `.config`。
 
 ## 编译验证记录
 
@@ -83,3 +84,67 @@ ebled_t led = easyblink_init_led(GET_PIN(H, 2), PIN_LOW); /* 低电平点亮 */
 easyblink(led, -1, 500, 1000);  /* 无限闪烁：亮 500ms，周期 1000ms */
 /* 还有：easyblink_stop() / easyblink_deinit() / eb_led_on() / eb_led_off() / eb_led_toggle() */
 ```
+
+## msh 命令行（已集成）
+
+Finsh/msh 已完整接入 Keil 工程的 `Finsh` 组（`shell.c`/`msh.c`/`msh_parse.c`/`cmd.c`），
+串口 115200 可直接进入 `msh >`。相关宏在 `rtconfig.h`：`RT_USING_FINSH`、`FINSH_USING_MSH`、
+`FINSH_USING_SYMTAB`、`FINSH_USING_DESCRIPTION` 等。
+
+常用命令：`help`、`ps`、`free`、`list_device`、`reboot`；本工程还导出了 `cmt_test`（读 CMT2300A 状态寄存器验证 SPI 通信）。
+
+## ulog 日志系统（已集成）
+
+ulog 已接入 Keil 工程的 `Utilities` 组（`ulog.c` + `backend/console_be.c`），日志走控制台后端（串口输出）。
+配置宏集中在 `rtconfig.h` 的 `/* ULOG: lightweight log system */` 段：
+
+| 宏 | 作用 |
+| :--- | :--- |
+| `RT_USING_ULOG` | **总开关**（见下方屏蔽方法） |
+| `ULOG_BACKEND_USING_CONSOLE` | 控制台后端，用 `rt_kputs` 输出 |
+| `ULOG_OUTPUT_LVL` | 全局输出级别：`LOG_LVL_DBG/INFO/WARNING/ERROR` |
+| `ULOG_LINE_BUF_SIZE` | 单行日志缓冲字节数 |
+| `ULOG_USING_OUTPUT_FILE/FUNC/LINE` | 可选：附加文件名/函数名/行号 |
+| `ULOG_USING_COLOR` | 可选：ANSI 颜色输出 |
+
+业务代码用法：
+
+```c
+#define LOG_TAG     "myapp"
+#define LOG_LVL     LOG_LVL_DBG
+#include <ulog.h>
+
+LOG_D("debug value = %d", v);
+LOG_I("info");
+LOG_W("warning");
+LOG_E("error");
+```
+
+### 如何屏蔽 ulog（关闭日志、减小固件）
+
+**只需注释掉 `rtconfig.h` 里的 `RT_USING_ULOG` 一行**，无需改动任何业务代码：
+
+```c
+/* #define RT_USING_ULOG */     /* 屏蔽 ulog */
+```
+
+原理：
+1. `ulog.c` 和 `console_be.c` 整份代码都在 `#ifdef RT_USING_ULOG` / `#ifdef ULOG_BACKEND_USING_CONSOLE`
+   内，宏关掉后它们被编译成空目标文件，不占固件空间。
+2. RT-Thread 的 `rtdbg.h` 用同一个 `RT_USING_ULOG` 决定 `LOG_D/I/W/E` 的走向：
+   - 定义时 → 走 ulog（带 tag/级别过滤）；
+   - 未定义时 → 自动降级为传统 `rt_kprintf` 输出（受 `DBG_LVL` 控制）。
+   所以业务里的 `LOG_D(...)` 不会编译报错，只是改走串口 printf。
+
+> 注：屏蔽后若想彻底减小固件，还可在 Keil 工程里移除 `Utilities` 组；但仅注释宏已足够，
+> 空目标文件不会产生代码。若你的业务代码直接 `#include <ulog.h>` 而非 `<rtdbg.h>`，
+> 屏蔽后需一并改为包含 `<rtdbg.h>`（ulog.h 头本身可包含，但失去总开关保护）。
+
+验证：`UV4.exe -j0 -b project.uvprojx` 编译通过，`rtthread.bin` 生成（实测两种配置均 0 Error / 0 Warning）：
+
+| 配置 | Code | RO-data | ROM 总计 |
+| :--- | :--- | :--- | :--- |
+| 启用 ulog | 55562 | 7714 | 62.00 KB |
+| 屏蔽 ulog（`RT_USING_ULOG` 注释） | 53570 | 7570 | 59.91 KB |
+
+屏蔽 ulog 约省 2KB 固件。

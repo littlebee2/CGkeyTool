@@ -340,7 +340,7 @@
               <MiscControls>-Wno-padded -Wno-c99-extensions -Wno-variadic-macros -Wno-macro-redefined -Wno-dollar-in-identifier-extension -Wno-undef -Wno-extra-semi -Wno-sign-conversion -Wno-sign-compare -Wno-cast-align -Wno-cast-qual -Wno-comment -Wno-missing-prototypes -Wno-missing-variable-declarations -Wno-missing-noreturn -Wno-unused-parameter -Wno-unused-variable -Wno-implicit-int-conversion -Wno-c99-designator -Wno-extra-semi-stmt -Wno-gnu-zero-variadic-macro-arguments -Wno-declaration-after-statement -Wno-cast-function-type -Wno-long-long -Wno-shadow -Wno-shorten-64-to-32 -Wno-implicit-fallthrough -Wno-bad-function-cast -Wno-gcc-compat -Wno-float-equal -Wno-covered-switch-default -Wno-tautological-constant-out-of-range-compare -Wno-implicit-function-declaration -Wno-gnu-statement-expression -Wno-gnu-label-as-value -Wno-date-time -Wno-tautological-type-limit-compare -Wno-switch-enum -Wno-conditional-uninitialized -Wno-comma -Wno-char-subscripts</MiscControls>
               <Define>__RTTHREAD__, __CLK_TCK=RT_TICK_PER_SECOND, USE_HAL_DRIVER, RT_USING_ARMLIBC, STM32F429xx, __STDC_LIMIT_MACROS, RT_USING_LIBC</Define>
               <Undefine></Undefine>
-              <IncludePath>.;applications;board;board\CubeMX_Config\Inc;..\..\..\rt-thread-master\rt-thread-master\include;..\..\..\rt-thread-master\rt-thread-master\libcpu\arm\common;..\..\..\rt-thread-master\rt-thread-master\libcpu\arm\cortex-m4;..\..\..\rt-thread-master\rt-thread-master\components\drivers\include;..\..\..\rt-thread-master\rt-thread-master\components\drivers\smp_call;..\..\..\rt-thread-master\rt-thread-master\components\finsh;..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\include;..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\extension;..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\extension\fcntl\octal;..\..\..\rt-thread-master\rt-thread-master\components\libc\posix\io\epoll;..\..\..\rt-thread-master\rt-thread-master\components\libc\posix\io\eventfd;..\..\..\rt-thread-master\rt-thread-master\components\libc\posix\io\poll;..\..\..\rt-thread-master\rt-thread-master\components\libc\posix\ipc;..\..\..\rt-thread-master\rt-thread-master\components\net\utest;libraries\HAL_Drivers\drivers;libraries\HAL_Drivers\drivers\config;libraries\HAL_Drivers;packages\CMSIS-Core-latest\Include;packages\stm32f4_cmsis_driver-latest\Include;packages\stm32f4_hal_driver-latest\Inc;packages\stm32f4_hal_driver-latest\Inc\Legacy;packages\easyblink-latest</IncludePath>
+              <IncludePath>.;applications;board;board\CubeMX_Config\Inc;..\..\..\rt-thread-master\rt-thread-master\include;..\..\..\rt-thread-master\rt-thread-master\libcpu\arm\common;..\..\..\rt-thread-master\rt-thread-master\libcpu\arm\cortex-m4;..\..\..\rt-thread-master\rt-thread-master\components\drivers\include;..\..\..\rt-thread-master\rt-thread-master\components\drivers\smp_call;..\..\..\rt-thread-master\rt-thread-master\components\finsh;..\..\..\rt-thread-master\rt-thread-master\components\utilities\ulog;..\..\..\rt-thread-master\rt-thread-master\components\utilities\ulog\backend;..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\include;..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\extension;..\..\..\rt-thread-master\rt-thread-master\components\libc\compilers\common\extension\fcntl\octal;..\..\..\rt-thread-master\rt-thread-master\components\libc\posix\io\epoll;..\..\..\rt-thread-master\rt-thread-master\components\libc\posix\io\eventfd;..\..\..\rt-thread-master\rt-thread-master\components\libc\posix\io\poll;..\..\..\rt-thread-master\rt-thread-master\components\libc\posix\ipc;..\..\..\rt-thread-master\rt-thread-master\components\net\utest;libraries\HAL_Drivers\drivers;libraries\HAL_Drivers\drivers\config;libraries\HAL_Drivers;packages\CMSIS-Core-latest\Include;packages\stm32f4_cmsis_driver-latest\Include;packages\stm32f4_hal_driver-latest\Inc;packages\stm32f4_hal_driver-latest\Inc\Legacy;packages\easyblink-latest</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -558,6 +558,21 @@
               <FileName>cmd.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\finsh\cmd.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>Utilities</GroupName>
+          <Files>
+            <File>
+              <FileName>ulog.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\utilities\ulog\ulog.c</FilePath>
+            </File>
+            <File>
+              <FileName>console_be.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\rt-thread-master\rt-thread-master\components\utilities\ulog\backend\console_be.c</FilePath>
             </File>
           </Files>
         </Group>

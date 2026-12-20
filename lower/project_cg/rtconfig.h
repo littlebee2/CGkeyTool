@@ -135,6 +135,28 @@
 #define FINSH_ARG_MAX 10
 #define FINSH_USING_OPTION_COMPLETION
 
+/* ULOG: lightweight log system */
+
+/* ===== ulog 总开关 =====
+ * 需要屏蔽 ulog 时：注释掉下面 RT_USING_ULOG 这一行即可。
+ * 屏蔽后 ulog.c 会被编译成空文件，LOG_D/I/W/E 自动降级到 rtdbg
+ * 的传统 rt_kprintf 输出，业务代码无需改动。详见项目 README。
+ */
+#define RT_USING_ULOG
+#ifdef RT_USING_ULOG
+#define ULOG_BACKEND_USING_CONSOLE        /* 控制台后端（rt_kputs） */
+#define ULOG_OUTPUT_LVL          LOG_LVL_DBG   /* 全局输出级别：DBG/INFO/WARNING/ERROR */
+#define ULOG_LINE_BUF_SIZE       128
+#define ULOG_FILTER_TAG_MAX_LEN  23
+#define ULOG_FILTER_KW_MAX_LEN   15
+/* 可选：输出文件名/函数名/行号（去掉注释即可） */
+/* #define ULOG_USING_OUTPUT_FILE */
+/* #define ULOG_USING_OUTPUT_FUNC */
+/* #define ULOG_USING_OUTPUT_LINE */
+/* 可选：颜色输出（需控制台支持 ANSI 转义） */
+/* #define ULOG_USING_COLOR */
+#endif /* RT_USING_ULOG */
+
 /* DFS: device virtual file system */
 
 /* end of DFS: device virtual file system */
