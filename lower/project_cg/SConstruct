@@ -6,7 +6,7 @@ if os.getenv('RTT_ROOT'):
     RTT_ROOT = os.getenv('RTT_ROOT')
 else:
     # 独立 BSP 工程：RT-Thread 源码树位于相邻目录
-    RTT_ROOT = os.path.normpath(os.path.join(os.getcwd(), '../rt-thread-master/rt-thread-master'))
+    RTT_ROOT = os.path.normpath(os.path.join(os.getcwd(), '../../../../rt-thread-master'))
 
 sys.path = sys.path + [os.path.join(RTT_ROOT, 'tools')]
 try:

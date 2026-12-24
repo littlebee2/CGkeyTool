@@ -27,7 +27,7 @@ extern "C" {
 #define STM32_SRAM_SIZE           192
 #define STM32_SRAM_END            (0x20000000 + STM32_SRAM_SIZE * 1024)
 
-/* HSE 晶振值由 board/CubeMX_Config/Inc/stm32f4xx_hal_conf.h 统一定义为 8MHz，
+/* HSE 晶振值由工程全局宏 HSE_VALUE 统一定义（默认 25MHz，与参考工程 Stm32F29 一致），
  * 此处不再重复定义，避免与 HAL 配置头产生 macro-redefined 警告 */
 
 #if defined(__ARMCC_VERSION)

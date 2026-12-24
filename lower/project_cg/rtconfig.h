@@ -146,7 +146,7 @@
 #ifdef RT_USING_ULOG
 #define ULOG_BACKEND_USING_CONSOLE        /* 控制台后端（rt_kputs） */
 #define ULOG_OUTPUT_LVL          LOG_LVL_DBG   /* 全局输出级别：DBG/INFO/WARNING/ERROR */
-#define ULOG_LINE_BUF_SIZE       128
+#define ULOG_LINE_BUF_SIZE       512
 #define ULOG_FILTER_TAG_MAX_LEN  23
 #define ULOG_FILTER_KW_MAX_LEN   15
 /* 运行时日志过滤：启用 ulog_lvl / ulog_tag_lvl / ulog_tag / ulog_kw 等 msh 命令 */

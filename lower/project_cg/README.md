@@ -1,13 +1,13 @@
 # STM32F429IGT6 BSP（最小系统 + easyblink LED）
 
-基于 RT-Thread 的独立板级支持包，目标芯片 **STM32F429IGT6**（Cortex-M4F，180MHz，1MB Flash，192KB SRAM）。
+基于 RT-Thread 的独立板级支持包，目标芯片 **STM32F429IGT6**（Cortex-M4F，168MHz，1MB Flash，192KB SRAM）。
 
 ## 硬件配置
 
 | 项目 | 配置 |
 | :--- | :--- |
 | MCU | STM32F429IGT6，LQFP176 |
-| 时钟 | HSE 8MHz → PLL 180MHz（PLLM=4, PLLN=180, PLLP=DIV2，开启 Over-Drive） |
+| 时钟 | HSE 8MHz → PLL 168MHz（PLLM=4, PLLN=168, PLLP=DIV2，无需 Over-Drive） |
 | 调试串口 | USART1，TX=PA9，RX=PA10，115200-8-N-1 |
 | LED | PH2、PH3，低电平点亮，由 easyblink 软件包控制 |
 | 链接脚本 | `board/linker_scripts/link.sct`（Flash 1MB / SRAM 192KB） |
@@ -50,7 +50,7 @@ RT-Thread 内核源码通过相对路径 `../rt-thread-master/rt-thread-master` 
       \ | /
      - RT -     Thread Operating System
       / | \     ... build ...
-     STM32F429IGT6 BSP started, SYSCLK = 180MHz.
+     STM32F429IGT6 BSP started, SYSCLK = 168MHz.
      LED control via easyblink: PH2 / PH3, active low.
      msh >
      ```

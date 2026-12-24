@@ -1,0 +1,105 @@
+/*
+ * SI3933 DAT 解码线程（应用层）
+ *
+ * 输入引脚：SI3933_DAT_PIN = GET_PIN(E, 1)
+ *
+ * 采集架构（TIM6 周期采样中断 + DWT 时间戳 + 环形队列 + 空闲降频）：
+ *   PE1 对应 EXTI1，与 cmt2300a 的 CH1_DOUT(PA1 -> EXTI1) 冲突，故不占用
+ *   EXTI1，改用 TIM6 周期采样中断；ISR 首条指令读 DWT->CYCCNT 打时间戳，
+ *   电平变化即把 (ts, level) 推入环形缓冲，解码线程离线处理。
+ *
+ * 解码逻辑（极简高电平脉宽判别）：
+ *   只检测高电平持续时间：
+ *     - 30..80us   -> bit 0
+ *     - 110..180us -> bit 1
+ *     - 其余宽度忽略
+ *   无论高电平还是低电平持续超过 200us 即视为进入空闲/帧结束，将累积的
+ *   bits 组装输出；有效帧至少 5 个 bit，不足则丢弃。
+ */
+#ifndef __APP_SI3933_H__
+#define __APP_SI3933_H__
+
+#include <rtthread.h>
+#include <rtdevice.h>
+
+/* ================= 电平与判决阈值（可用 Keil -D 覆盖） ================= */
+#ifndef HIGH_LEVEL
+#define HIGH_LEVEL          1u      /* 默认空闲电平：高，与 PIN_HIGH 一致 */
+#endif
+#ifndef LOW_LEVEL
+#define LOW_LEVEL           0u
+#endif
+#ifndef SI3933_BIT0_MIN_US
+#define SI3933_BIT0_MIN_US  30u     /* 高电平 30..80us -> bit 0 */
+#endif
+#ifndef SI3933_BIT0_MAX_US
+#define SI3933_BIT0_MAX_US  80u
+#endif
+#ifndef SI3933_BIT1_MIN_US
+#define SI3933_BIT1_MIN_US  110u    /* 高电平 110..180us -> bit 1 */
+#endif
+#ifndef SI3933_BIT1_MAX_US
+#define SI3933_BIT1_MAX_US  180u
+#endif
+#ifndef SI3933_IDLE_US
+#define SI3933_IDLE_US      200u    /* 高/低电平持续 >200us -> 空闲，帧结束 */
+#endif
+#ifndef SI3933_MIN_BITS
+#define SI3933_MIN_BITS     5u      /* 有效帧最少 bit 数 */
+#endif
+#ifndef SI3933_MAX_BITS
+#define SI3933_MAX_BITS     1024u   /* 单帧最多 bit 数，防异常长脉冲 */
+#endif
+#ifndef SI3933_DATBUF_SIZE
+#define SI3933_DATBUF_SIZE  128u    /* 输出字节缓冲 = MAX_BITS/8 */
+#endif
+
+/* 解码参数（运行时可改） */
+struct si3933_decode_param
+{
+    rt_uint32_t sample_us;      /* 活动期 TIM6 采样周期 us，默认 10（100kHz） */
+    rt_uint32_t idle_sample_us; /* 空闲期采样周期 us，默认 50；0=禁用降频 */
+    rt_uint8_t  debug_edges;    /* 1: 打印每次高电平脉宽与判决 bit */
+};
+
+/* 解码统计 */
+struct si3933_decode_stat
+{
+    rt_uint32_t frames;         /* 输出的有效帧数 */
+    rt_uint32_t bits;           /* 判决出的 bit 总数 */
+    rt_uint32_t bytes;          /* 累计输出字节数 */
+    rt_uint32_t dropped;        /* bits < MIN_BITS 丢弃的帧数 */
+    rt_uint32_t edges;          /* 捕获边沿总数 */
+    rt_uint32_t overflow;       /* 环形缓冲溢出次数 */
+    rt_uint32_t awake;          /* 空闲->活动提频次数 */
+    rt_uint32_t sleep;          /* 活动->空闲降频次数 */
+};
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* 启动/停止解码线程（幂等） */
+rt_err_t si3933_decoder_start(void);
+rt_err_t si3933_decoder_stop(void);
+
+/* 读取/设置解码参数与统计 */
+void si3933_decoder_get_param(struct si3933_decode_param *out);
+void si3933_decoder_set_param(const struct si3933_decode_param *in);
+void si3933_decoder_get_stat(struct si3933_decode_stat *out);
+void si3933_decoder_reset_stat(void);
+
+/* 复位当前累积的 bit 缓冲 */
+void si3933_decoder_reset(void);
+
+/* 用户可重写：一帧数据输出时回调（默认 ulog 打印），data[0]=bitNum, data[1..]=字节 */
+rt_weak void si3933_on_frame(const rt_uint8_t *data, rt_size_t len);
+
+/* 自动初始化入口 */
+int si3933_decoder_init(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* __APP_SI3933_H__ */

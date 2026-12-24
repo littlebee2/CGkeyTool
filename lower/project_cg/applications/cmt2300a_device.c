@@ -1,5 +1,12 @@
 #include "cmt2300a_device.h"
 
+/* ulog 标签与编译期级别（必须在 include <ulog.h> 之前定义）。
+ * msh 里可用 ulog_tag_lvl cmt2300a 2 只看本驱动的警告/错误，
+ * 或 ulog_kw CMT 按关键字过滤。 */
+#define LOG_TAG     "cmt2300a"
+#define LOG_LVL     LOG_LVL_DBG
+#include <ulog.h>
+
 /* 说明：本工程 drv_gpio.c 已实现 EXTI0/1/2 的 IRQHandler 并接管 PIN 设备，
  * 这里不再直接定义 IRQHandler，改用 rt_pin_attach_irq 注册回调，避免重复定义。
  * DWT/CoreDebug 由 stm32f4xx.h -> core_cm4.h 提供，无需包含 HAL 头。 */
@@ -13,33 +20,154 @@ static rt_mq_t    cfg_mq    = RT_NULL;   /* 配置线程消息队列 */
  * 默认寄存器 bank 表（参考设计，来自 cmt2300a_paramsss.c）
  * 适用于 DIRECT 模式；实际射频参数须由 RFPDK 生成后替换。
  * ============================================================ */
+//static const rt_uint8_t g_cmt_cmt_bank[CMT2300_CMT_BANK_SIZE] = {
+//    0x00, 0x66, 0xEC, 0x1C, 0xF0, 0x80,
+//    0x14, 0x08, 0x91, 0x02, 0x02, 0xD0,
+//};
+//static const rt_uint8_t g_cmt_sys_bank[CMT2300_SYSTEM_BANK_SIZE] = {
+//    0xAE, 0xE0, 0x35, 0x00, 0x00, 0xF4,
+//    0x10, 0xE2, 0x42, 0x20, 0x00, 0x81,
+//};
+//static const rt_uint8_t g_cmt_freq_bank[CMT2300_FREQUENCY_BANK_SIZE] = {
+//    0x42, 0x9A, 0x2A, 0x1C, 0x42, 0x84, 0x78, 0x1B,
+//};
+//static const rt_uint8_t g_cmt_datarate_bank[CMT2300_DATA_RATE_BANK_SIZE] = {
+//    0xC5, 0xC1, 0x12, 0x10, 0xCB, 0x13,
+//    0x01, 0x0A, 0x9F, 0x5A, 0x29, 0x29,
+//    0xC0, 0x73, 0x01, 0x53, 0x20, 0x00,
+//    0xB4, 0x00, 0x00, 0x01, 0x00, 0x00,
+//};
+//static const rt_uint8_t g_cmt_baseband_bank[CMT2300_BASEBAND_BANK_SIZE] = {
+//    0x12, 0x08, 0x00, 0xAA, 0x02, 0x00,
+//    0x00, 0x00, 0x00, 0x00, 0x00, 0xD4,
+//    0x2D, 0x00, 0x1F, 0x00, 0x00, 0x00,
+//    0x00, 0x00, 0x00, 0x00, 0x00, 0x60,
+//    0xFF, 0x00, 0x00, 0x1F, 0x10,
+//};
+//static const rt_uint8_t g_cmt_tx_bank[CMT2300_TX_BANK_SIZE] = {
+//    0x50, 0x26, 0x03, 0x00, 0x01, 0x30,
+//    0x00, 0x37, 0x0A, 0x3F, 0x7F,
+//};
+
+
+/* [CMT Bank] */
 static const rt_uint8_t g_cmt_cmt_bank[CMT2300_CMT_BANK_SIZE] = {
-    0x00, 0x66, 0xEC, 0x1C, 0xF0, 0x80,
-    0x14, 0x08, 0x91, 0x02, 0x02, 0xD0,
+    0x00,
+    0x66,
+    0xEC,
+    0x1C,
+    0xF0,
+    0x80,
+    0x14,
+    0x08,
+    0x91,
+    0x02,
+    0x02,
+    0xD0,
 };
+
+/* [System Bank] */
 static const rt_uint8_t g_cmt_sys_bank[CMT2300_SYSTEM_BANK_SIZE] = {
-    0xAE, 0xE0, 0x35, 0x00, 0x00, 0xF4,
-    0x10, 0xE2, 0x42, 0x20, 0x00, 0x81,
+    0xAE,
+    0xE0,
+    0x35,
+    0x00,
+    0x00,
+    0xF4,
+    0x10,
+    0xE2,
+    0x42,
+    0x20,
+    0x00,
+    0x81,
 };
+
+/* [Frequency Bank] */
 static const rt_uint8_t g_cmt_freq_bank[CMT2300_FREQUENCY_BANK_SIZE] = {
-    0x42, 0x9A, 0x2A, 0x1C, 0x42, 0x84, 0x78, 0x1B,
+    0x42,
+    0x6C,
+    0x1C,
+    0x1E,
+    0x42,
+    0x56,
+    0x6A,
+    0x1D,
 };
+
+/* [Data Rate Bank] */
 static const rt_uint8_t g_cmt_datarate_bank[CMT2300_DATA_RATE_BANK_SIZE] = {
-    0xC5, 0xC1, 0x12, 0x10, 0xCB, 0x13,
-    0x01, 0x0A, 0x9F, 0x5A, 0x29, 0x29,
-    0xC0, 0x73, 0x01, 0x53, 0x20, 0x00,
-    0xB4, 0x00, 0x00, 0x01, 0x00, 0x00,
+    0xF2,
+    0x5C,
+    0x12,
+    0x10,
+    0xCB,
+    0x13,
+    0x01,
+    0x0A,
+    0x9F,
+    0x5A,
+    0x29,
+    0x29,
+    0xC0,
+    0xB1,
+    0x01,
+    0x53,
+    0x18,
+    0x00,
+    0xB4,
+    0x00,
+    0x00,
+    0x01,
+    0x00,
+    0x00,
 };
+
+/* [Baseband Bank] */
 static const rt_uint8_t g_cmt_baseband_bank[CMT2300_BASEBAND_BANK_SIZE] = {
-    0x12, 0x08, 0x00, 0xAA, 0x02, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0xD4,
-    0x2D, 0x00, 0x1F, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x60,
-    0xFF, 0x00, 0x00, 0x1F, 0x10,
+    0x12,
+    0x08,
+    0x00,
+    0xAA,
+    0x02,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0xD4,
+    0x2D,
+    0x00,
+    0x1F,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x60,
+    0xFF,
+    0x00,
+    0x00,
+    0x1F,
+    0x10,
 };
+
+/* [Tx Bank] */
 static const rt_uint8_t g_cmt_tx_bank[CMT2300_TX_BANK_SIZE] = {
-    0x50, 0x26, 0x03, 0x00, 0x01, 0x30,
-    0x00, 0x37, 0x0A, 0x3F, 0x7F,
+    0x50,
+    0x26,
+    0x03,
+    0x00,
+    0x01,
+    0x30,
+    0x00,
+    0x37,
+    0x0A,
+    0x3F,
+    0x7F,
 };
 
 /*
@@ -249,7 +377,7 @@ static rt_bool_t cmt_wait_status(const struct cmt2300a_dev *d, rt_uint8_t status
 
 static void cmt_soft_reset(const struct cmt2300a_dev *d)
 {
-    cmt_reg_write(d, CMT2300_SOFT_RESET, 0xFFu);
+    cmt_reg_write(d, 0x7F, 0xFFu);
 }
 
 static void cmt_go_stby(const struct cmt2300a_dev *d)
@@ -282,8 +410,8 @@ static rt_bool_t cmt_config_bank(const struct cmt2300a_dev *d, rt_uint8_t base,
         cmt_reg_write(d, (rt_uint8_t)(i + base), bank[i]);
         value = cmt_reg_read(d, (rt_uint8_t)(i + base));
         if (value != bank[i]) {
-            rt_kprintf("[CMT%d] cfg fail: addr=0x%02X wr=0x%02X rd=0x%02X\n",
-                       d->ch, (rt_uint32_t)(i + base), bank[i], value);
+            LOG_E("[CMT%d] cfg fail: addr=0x%02X wr=0x%02X rd=0x%02X",
+                  d->ch, (rt_uint32_t)(i + base), bank[i], value);
             ok = RT_FALSE;
         }
     }
@@ -306,17 +434,16 @@ static rt_bool_t cmt_apply_all_banks(const struct cmt2300a_dev *d)
 
 /* 配置为 DIRECT 模式：DATA_MODE=00，TX 数据源选 GPIO */
 static void cmt_set_direct_mode(const struct cmt2300a_dev *d)
-{
-    rt_uint8_t tmp;
-
-    tmp = cmt_reg_read(d, CMT2300_CUS_PKT1);
-    tmp &= (rt_uint8_t)~CMT2300_MASK_DATA_MODE;
-    tmp |= CMT2300_DATA_MODE_DIRECT;
-    cmt_reg_write(d, CMT2300_CUS_PKT1, tmp);
-
-    tmp = cmt_reg_read(d, CMT2300_CUS_TX1);
-    tmp |= 0x02u;                        /* TX_DIN_SOURCE = GPIO */
-    cmt_reg_write(d, CMT2300_CUS_TX1, tmp);
+{ 
+	cmt_reg_write(d, CMT2300_CUS_IO_SEL, CMT2300_GPIO2_SEL_DOUT | CMT2300_GPIO3_SEL_DOUT | CMT2300_GPIO2_SEL_DOUT);
+	//配置direct模式
+	rt_uint8_t tmp = cmt_reg_read(d, CMT2300_CUS_PKT1);//读取数据模式
+	tmp &= (~0x01); //Direct 模式（默认）
+	cmt_reg_write(d, CMT2300_CUS_PKT1, tmp);
+	//配置tx数据源
+	tmp = cmt_reg_read(d,CMT2300_TX_BANK_ADDR);//读取数据模式
+	tmp |= 0x02; //TX_DIN_SOURCE
+	cmt_reg_write(d, CMT2300_TX_BANK_ADDR, tmp);
 }
 
 /* 芯片完整初始化：软复位 -> 待机 -> 保留配置 -> 关 LFOSC ->
@@ -345,13 +472,14 @@ static rt_err_t cmt_chip_init(const struct cmt2300a_dev *d)
     cmt_clear_irq(d);
 
     if (!cmt_apply_all_banks(d)) {
-        rt_kprintf("[CMT%d] register configuration has readback mismatch\n", d->ch);
+        LOG_E("[CMT%d] register configuration has readback mismatch", d->ch);
     }
 
     cmt_set_direct_mode(d);
     cmt_clear_irq(d);
     cmt_go_rx(d);
 
+    LOG_I("[CMT%d] chip init done, DIRECT mode, entered RX", d->ch);
     return RT_EOK;
 }
 
@@ -390,7 +518,7 @@ static rt_err_t cmt_set_power(const struct cmt2300a_dev *d, rt_uint8_t level)
 }
 
 /* ============================================================
- * DWT 周期计数器（5.56ns @180MHz）
+ * DWT 周期计数器（5.95ns @168MHz，按 SystemCoreClock 自动换算）
  * ============================================================ */
 static void dwt_init(void)
 {
@@ -442,7 +570,7 @@ static rt_err_t cap_gpio_exti_init(void)
         rt_pin_mode(dout_pins[i], PIN_MODE_INPUT_PULLUP);
         if (rt_pin_attach_irq(dout_pins[i], PIN_IRQ_MODE_RISING_FALLING,
                               cmt_dout_isr, &cmt_dev[i]) != RT_EOK) {
-            rt_kprintf("[CMT%d] attach irq failed on pin %d\n", i, (int)dout_pins[i]);
+            LOG_E("[CMT%d] attach irq failed on pin %d", i, (int)dout_pins[i]);
             return -RT_ERROR;
         }
         rt_pin_irq_enable(dout_pins[i], PIN_IRQ_ENABLE);
@@ -596,13 +724,16 @@ static rt_err_t cmt_control(rt_device_t dev, int cmd, void *args)
         case CMT_CTRL_SET_FREQ:
             d->cfg.freq_hz = a->val;
             ret = cmt_set_frequency(d, d->cfg.freq_hz);  /* 写 FREQ_OFS/FREQ_CHNL */
+            LOG_D("[CMT%d] set freq %d Hz, ret=%d", d->ch, (int)d->cfg.freq_hz, ret);
             break;
         case CMT_CTRL_SET_POWER:
             d->cfg.power = (rt_uint8_t)a->val;
             ret = cmt_set_power(d, d->cfg.power);        /* 写 TX2 功率字节 */
+            LOG_D("[CMT%d] set power level %d, ret=%d", d->ch, (int)d->cfg.power, ret);
             break;
         case CMT_CTRL_APPLY_CFG:
             d->cfg = a->cfg;
+            LOG_D("[CMT%d] apply all banks", d->ch);
             /* 整包写全部寄存器（6 个 bank，逐字节回读校验） */
             if (!cmt_apply_all_banks(d)) {
                 ret = -RT_ERROR;
@@ -772,6 +903,7 @@ int cmt2300a_device_init(void)
     RT_ASSERT(cfg_tid != RT_NULL);
     rt_thread_startup(cfg_tid);
 
+    LOG_I("cmt2300a device init done, %d channels, decode/config threads started", CMT_CH_NUM);
     return 0;
 }
 INIT_APP_EXPORT(cmt2300a_device_init);
