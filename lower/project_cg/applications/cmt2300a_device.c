@@ -523,8 +523,12 @@ static rt_err_t cmt_set_power(const struct cmt2300a_dev *d, rt_uint8_t level)
 static void dwt_init(void)
 {
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-    DWT->CYCCNT = 0u;
-    DWT->CTRL  |= DWT_CTRL_CYCCNTENA_Msk;
+    /* 只在首次使能时清零：DWT->CYCCNT 与 si3933 共享，运行中清零会打乱对方时间戳 */
+    if (!(DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk))
+    {
+        DWT->CYCCNT = 0u;
+        DWT->CTRL  |= DWT_CTRL_CYCCNTENA_Msk;
+    }
 }
 
 /* ISR 入队（极速内联） */

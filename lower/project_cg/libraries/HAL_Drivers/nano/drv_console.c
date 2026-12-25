@@ -58,6 +58,12 @@ void rt_hw_console_init(void)
         console_uart.Instance = UART7;
     }
 #endif /* USART7 */
+#ifdef UART7
+    else if (rt_strcmp(RT_CONSOLE_DEVICE_NAME, "uart7") == 0)
+    {
+        console_uart.Instance = UART7;
+    }
+#endif /* UART7 */
 #ifdef UART8
     else if (rt_strcmp(RT_CONSOLE_DEVICE_NAME, "uart8") == 0)
     {
