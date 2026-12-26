@@ -21,7 +21,7 @@
  * 可用命令行 si3933_cfg <0|1> 运行时切换并立即重配芯片。
  */
 #ifndef SI3933_DEFAULT_PROFILE
-#define SI3933_DEFAULT_PROFILE  0
+#define SI3933_DEFAULT_PROFILE  1
 #endif
 
 /* ================= 控制命令 ================= */

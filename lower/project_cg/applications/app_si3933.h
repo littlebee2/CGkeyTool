@@ -22,7 +22,12 @@
 #include <rtthread.h>
 #include <rtdevice.h>
 
-/* ================= 电平与判决阈值（可用 Keil -D 覆盖） ================= */
+/* ================= 电平与判决阈值 =================
+ * 以下宏是「上电默认值」，仍可用 Keil -D 覆盖；运行时可通过
+ *   msh   : si3933_dec rule ...
+ *   NDJSON: {"cmd":"set_rule",...}
+ * 动态修改，无需重新编译烧录。
+ */
 #ifndef HIGH_LEVEL
 #define HIGH_LEVEL          1u      /* 默认空闲电平：高，与 PIN_HIGH 一致 */
 #endif
@@ -54,12 +59,23 @@
 #define SI3933_DATBUF_SIZE  128u    /* 输出字节缓冲 = MAX_BITS/8 */
 #endif
 
-/* 解码参数（运行时可改） */
+/* 解码参数（运行时可改：采样率/调试开关） */
 struct si3933_decode_param
 {
     rt_uint32_t sample_us;      /* 活动期 TIM6 采样周期 us，默认 10（100kHz） */
     rt_uint32_t idle_sample_us; /* 空闲期采样周期 us，默认 50；0=禁用降频 */
     rt_uint8_t  debug_edges;    /* 1: 打印每次高电平脉宽与判决 bit */
+};
+
+/* bit0/bit1 高电平判决规则（运行时可改，宏仅作默认值） */
+struct si3933_rule
+{
+    rt_uint32_t bit0_min_us;    /* 高电平 bit0_min..bit0_max -> bit 0 */
+    rt_uint32_t bit0_max_us;
+    rt_uint32_t bit1_min_us;    /* 高电平 bit1_min..bit1_max -> bit 1 */
+    rt_uint32_t bit1_max_us;
+    rt_uint32_t idle_us;        /* 高/低电平持续 > idle_us -> 空闲、帧结束 */
+    rt_uint32_t min_bits;       /* 有效帧最少 bit 数 */
 };
 
 /* 解码统计 */
@@ -91,6 +107,11 @@ void si3933_decoder_reset_stat(void);
 
 /* 复位当前累积的 bit 缓冲 */
 void si3933_decoder_reset(void);
+
+/* 判决规则：读取 / 设置（0=成功，-1=参数非法） / 恢复编译期默认值 */
+void si3933_decoder_get_rule(struct si3933_rule *out);
+int  si3933_decoder_set_rule(const struct si3933_rule *in);
+void si3933_decoder_reset_rule(void);
 
 /* 用户可重写：一帧数据输出时回调（默认 ulog 打印），data[0]=bitNum, data[1..]=字节 */
 rt_weak void si3933_on_frame(const rt_uint8_t *data, rt_size_t len);

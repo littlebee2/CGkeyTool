@@ -409,6 +409,16 @@
               <FileType>1</FileType>
               <FilePath>applications\app_si3933.c</FilePath>
             </File>
+            <File>
+              <FileName>uart1_json.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\uart1_json.c</FilePath>
+            </File>
+            <File>
+              <FileName>cmt_detect.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\cmt_detect.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

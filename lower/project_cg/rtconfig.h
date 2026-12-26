@@ -101,7 +101,7 @@
 #define RT_USING_DEVICE
 #define RT_USING_CONSOLE
 #define RT_CONSOLEBUF_SIZE 128
-#define RT_CONSOLE_DEVICE_NAME "uart7"
+#define RT_CONSOLE_DEVICE_NAME "uart3"
 #define RT_USING_CONSOLE_OUTPUT_CTL
 #define RT_VER_NUM 0x50400
 #define RT_BACKTRACE_LEVEL_MAX_NR 32
@@ -171,7 +171,7 @@
 #define RT_USING_SERIAL
 #define RT_USING_SERIAL_V1
 #define RT_SERIAL_USING_DMA
-#define RT_SERIAL_RB_BUFSZ 64
+#define RT_SERIAL_RB_BUFSZ 512
 #define RT_USING_PIN
 /* end of Device Drivers */
 
@@ -266,7 +266,8 @@
 #define BSP_USING_GPIO
 #define BSP_USING_UART
 #define BSP_STM32_UART_V1_TX_TIMEOUT 2000
-#define BSP_USING_UART7
+#define BSP_USING_UART3
+#define BSP_USING_UART1
 
 /* STM32 Input Capture BSP */
 

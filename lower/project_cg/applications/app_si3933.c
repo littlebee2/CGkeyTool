@@ -9,14 +9,17 @@
  *     ISR 首条指令读 DWT->CYCCNT 打时间戳（~5.95ns @168MHz），电平变化即把
  *     (ts, level) 推入环形缓冲；解码线程离线按高电平持续时间判决 bit。
  *
- * 解码逻辑（极简高电平脉宽判别）：
+ * 解码逻辑（极简高电平脉宽判别，阈值运行时可配）：
  *   只检测高电平持续时间（下降沿时 = 本沿 ts - 上一上升沿 ts）：
- *     - 30..80us   -> bit 0
- *     - 110..180us -> bit 1
+ *     - bit0_min..bit0_max (默认 30..80us)   -> bit 0
+ *     - bit1_min..bit1_max (默认 110..180us) -> bit 1
  *     - 其余宽度忽略
- *   无论高电平还是低电平持续超过 SI3933_IDLE_US(200us) 即视为进入空闲/帧结束，
- *   将累积的 bits 按 MSB 先组装输出；有效帧至少 SI3933_MIN_BITS(5) 个 bit，
+ *   无论高电平还是低电平持续超过 idle_us(默认 200us) 即视为进入空闲/帧结束，
+ *   将累积的 bits 按 MSB 先组装输出；有效帧至少 min_bits(默认 5) 个 bit，
  *   不足则丢弃。
+ *   阈值上电取 app_si3933.h 的宏默认值，运行时可用
+ *     msh「si3933_dec rule ...」或 NDJSON「{"cmd":"set_rule",...}」修改，
+ *   无需重新编译烧录。
  *
  * 空闲降频（省 CPU）：
  *   空闲时 TIM6 以 idle_sample_us（默认 50us，20kHz）低频采样；一旦 ISR 检测
@@ -45,6 +48,18 @@ static struct si3933_decode_param s_param =
     .sample_us      = 10u,  /* 活动期 TIM6 采样周期 10us -> 100kHz */
     .idle_sample_us = 50u,  /* 空闲期采样周期 50us -> 20kHz；0=禁用降频 */
     .debug_edges    = 0u,
+};
+
+/* 运行时判决规则：上电取宏默认值，可由 msh「si3933_dec rule」或 NDJSON
+ * 「set_rule」修改；解码线程只读，配置侧写时关中断保证整体一致。 */
+static struct si3933_rule s_rule =
+{
+    .bit0_min_us = SI3933_BIT0_MIN_US,
+    .bit0_max_us = SI3933_BIT0_MAX_US,
+    .bit1_min_us = SI3933_BIT1_MIN_US,
+    .bit1_max_us = SI3933_BIT1_MAX_US,
+    .idle_us     = SI3933_IDLE_US,
+    .min_bits    = SI3933_MIN_BITS,
 };
 
 static struct si3933_decode_stat s_stat;
@@ -219,6 +234,58 @@ void si3933_decoder_reset(void)
     s_prev_edge_tick = 0u;
 }
 
+/* ---------------- 运行时判决规则 ---------------- */
+static int si3933_rule_valid(const struct si3933_rule *r)
+{
+    if (r == RT_NULL) return 0;
+    if (r->bit0_min_us < 1u || r->bit0_min_us > r->bit0_max_us) return 0;
+    if (r->bit1_min_us < 1u || r->bit1_min_us > r->bit1_max_us) return 0;
+    if (r->bit0_max_us >= r->bit1_min_us) return 0;     /* 两个区间不得重叠 */
+    if (r->bit0_max_us > 100000u || r->bit1_max_us > 100000u) return 0;
+    if (r->idle_us <= r->bit1_max_us) return 0;          /* 空闲阈值须大于 bit1 上限 */
+    if (r->idle_us > 100000u) return 0;
+    if (r->min_bits < 1u || r->min_bits > SI3933_MAX_BITS) return 0;
+    return 1;
+}
+
+void si3933_decoder_get_rule(struct si3933_rule *out)
+{
+    if (out != RT_NULL) *out = s_rule;
+}
+
+int si3933_decoder_set_rule(const struct si3933_rule *in)
+{
+    rt_base_t level;
+
+    if (!si3933_rule_valid(in)) return -1;
+    level = rt_hw_interrupt_disable();
+    s_rule = *in;
+    rt_hw_interrupt_enable(level);
+    return 0;
+}
+
+void si3933_decoder_reset_rule(void)
+{
+    struct si3933_rule d =
+    {
+        .bit0_min_us = SI3933_BIT0_MIN_US,
+        .bit0_max_us = SI3933_BIT0_MAX_US,
+        .bit1_min_us = SI3933_BIT1_MIN_US,
+        .bit1_max_us = SI3933_BIT1_MAX_US,
+        .idle_us     = SI3933_IDLE_US,
+        .min_bits    = SI3933_MIN_BITS,
+    };
+    (void)si3933_decoder_set_rule(&d);
+}
+
+static void si3933_rule_log(void)
+{
+    LOG_I("rule: bit0=%d..%dus bit1=%d..%dus idle>%dus min_bits=%d",
+          (int)s_rule.bit0_min_us, (int)s_rule.bit0_max_us,
+          (int)s_rule.bit1_min_us, (int)s_rule.bit1_max_us,
+          (int)s_rule.idle_us, (int)s_rule.min_bits);
+}
+
 /* ---------------- 帧输出 ---------------- */
 /* 用户弱回调：整帧一次性输出。data[0]=bitNum（不输出），data[1..]=MSB 先组装的字节 */
 rt_weak void si3933_on_frame(const rt_uint8_t *data, rt_size_t len)
@@ -244,7 +311,7 @@ static void si3933_frame_emit(void)
     rt_uint8_t  out[SI3933_DATBUF_SIZE + 1u];
     rt_uint16_t i;
 
-    if (s_nbits >= SI3933_MIN_BITS)
+    if (s_nbits >= s_rule.min_bits)
     {
         nbytes = (rt_uint16_t)((s_nbits + 7u) / 8u);
         if (nbytes > SI3933_DATBUF_SIZE) nbytes = SI3933_DATBUF_SIZE;
@@ -289,8 +356,8 @@ static void si3933_edge_process(rt_uint32_t ts_cyc, rt_uint8_t level)
     s_prev_edge_tick = ts_cyc;
     s_prev_level = level;
 
-    /* 高/低电平任一持续 >200us -> 空闲，输出之前累积的帧 */
-    if (dur_us > SI3933_IDLE_US)
+    /* 高/低电平任一持续 > idle_us -> 空闲，输出之前累积的帧 */
+    if (dur_us > s_rule.idle_us)
     {
         if (s_nbits > 0u) si3933_frame_emit();
         return;
@@ -300,9 +367,9 @@ static void si3933_edge_process(rt_uint32_t ts_cyc, rt_uint8_t level)
     if (prev_level == HIGH_LEVEL)
     {
         rt_int8_t bit = -1;
-        if (dur_us >= SI3933_BIT0_MIN_US && dur_us <= SI3933_BIT0_MAX_US)
+        if (dur_us >= s_rule.bit0_min_us && dur_us <= s_rule.bit0_max_us)
             bit = 0;
-        else if (dur_us >= SI3933_BIT1_MIN_US && dur_us <= SI3933_BIT1_MAX_US)
+        else if (dur_us >= s_rule.bit1_min_us && dur_us <= s_rule.bit1_max_us)
             bit = 1;
 
         if (s_param.debug_edges)
@@ -343,7 +410,7 @@ static void si3933_decode_thread_entry(void *parameter)
 
         /* 2) 进入空闲后不再有新边沿时，把最后一帧吐出 */
         if (s_nbits > 0u && s_have_prev &&
-            (rt_uint32_t)(DWT->CYCCNT - s_prev_edge_tick) > us_to_cyc(SI3933_IDLE_US))
+            (rt_uint32_t)(DWT->CYCCNT - s_prev_edge_tick) > us_to_cyc(s_rule.idle_us))
         {
             si3933_frame_emit();
         }
@@ -391,15 +458,14 @@ static void si3933_dec(int argc, char **argv)
 {
     if (argc < 2)
     {
-        LOG_I("rule: high 30..80us=0, 110..180us=1, idle(high|low)>%dus, min_bits=%d",
-              (int)SI3933_IDLE_US, (int)SI3933_MIN_BITS);
+        si3933_rule_log();
         LOG_I("param: sample=%dus idle=%dus debug=%d",
               (int)s_param.sample_us, (int)s_param.idle_sample_us, s_param.debug_edges);
         LOG_I("stat : frames=%d bits=%d bytes=%d dropped=%d edges=%d overflow=%d awake=%d sleep=%d",
               (int)s_stat.frames, (int)s_stat.bits, (int)s_stat.bytes,
               (int)s_stat.dropped, (int)s_stat.edges, (int)s_stat.overflow,
               (int)s_stat.awake, (int)s_stat.sleep);
-        LOG_I("usage: si3933_dec [start|stop|reset|resetstat|debug <0|1>|rate <us>|idle <us>]");
+        LOG_I("usage: si3933_dec [start|stop|reset|resetstat|debug <0|1>|rate <us>|idle <us>|rule ...]");
         return;
     }
     if (rt_strcmp(argv[1], "start") == 0)      { si3933_decoder_start(); }
@@ -437,6 +503,72 @@ static void si3933_dec(int argc, char **argv)
         }
         else LOG_W("idle range: 0 or 2..500 us");
     }
+    else if (rt_strcmp(argv[1], "rule") == 0)
+    {
+        struct si3933_rule r;
+        int changed = 0;
+
+        si3933_decoder_get_rule(&r);
+        if (argc == 2)
+        {
+            si3933_rule_log();
+            LOG_I("  rule <b0min> <b0max> <b1min> <b1max> <idle> [minbits]");
+            LOG_I("  rule bit0 <min> <max> | bit1 <min> <max> | idle <us> | minbits <n> | default");
+            return;
+        }
+        if (rt_strcmp(argv[2], "default") == 0)
+        {
+            si3933_decoder_reset_rule();
+            si3933_rule_log();
+            return;
+        }
+        else if (argc >= 7)   /* 全量设置：rule b0min b0max b1min b1max idle [minbits] */
+        {
+            r.bit0_min_us = (rt_uint32_t)atoi(argv[2]);
+            r.bit0_max_us = (rt_uint32_t)atoi(argv[3]);
+            r.bit1_min_us = (rt_uint32_t)atoi(argv[4]);
+            r.bit1_max_us = (rt_uint32_t)atoi(argv[5]);
+            r.idle_us     = (rt_uint32_t)atoi(argv[6]);
+            if (argc >= 8) r.min_bits = (rt_uint32_t)atoi(argv[7]);
+            changed = 1;
+        }
+        else if (rt_strcmp(argv[2], "bit0") == 0 && argc >= 5)
+        {
+            r.bit0_min_us = (rt_uint32_t)atoi(argv[3]);
+            r.bit0_max_us = (rt_uint32_t)atoi(argv[4]);
+            changed = 1;
+        }
+        else if (rt_strcmp(argv[2], "bit1") == 0 && argc >= 5)
+        {
+            r.bit1_min_us = (rt_uint32_t)atoi(argv[3]);
+            r.bit1_max_us = (rt_uint32_t)atoi(argv[4]);
+            changed = 1;
+        }
+        else if (rt_strcmp(argv[2], "idle") == 0 && argc >= 4)
+        {
+            r.idle_us = (rt_uint32_t)atoi(argv[3]);
+            changed = 1;
+        }
+        else if (rt_strcmp(argv[2], "minbits") == 0 && argc >= 4)
+        {
+            r.min_bits = (rt_uint32_t)atoi(argv[3]);
+            changed = 1;
+        }
+        else
+        {
+            LOG_W("bad rule args");
+            return;
+        }
+
+        if (changed)
+        {
+            if (si3933_decoder_set_rule(&r) != 0)
+                LOG_W("invalid rule: need 0<b0min<=b0max<b1min<=b1max<idle<=100000, 1<=minbits<=%d",
+                      (int)SI3933_MAX_BITS);
+            else
+                si3933_rule_log();
+        }
+    }
     else
     {
         LOG_W("unknown command: %s", argv[1]);
@@ -452,8 +584,9 @@ int si3933_decoder_init(void)
         LOG_E("start decode thread failed: %d", (int)ret);
         return -1;
     }
-    LOG_I("started on PE1 (SI3933_DAT_PIN), TIM6 sample=%dus idle=%dus, high 30..80=0 110..180=1 idle>%dus",
-          (int)s_param.sample_us, (int)s_param.idle_sample_us, (int)SI3933_IDLE_US);
+    LOG_I("started on PE1 (SI3933_DAT_PIN), TIM6 sample=%dus idle=%dus, rule via 'si3933_dec rule'",
+          (int)s_param.sample_us, (int)s_param.idle_sample_us);
+    si3933_rule_log();
     return 0;
 }
 INIT_APP_EXPORT(si3933_decoder_init);

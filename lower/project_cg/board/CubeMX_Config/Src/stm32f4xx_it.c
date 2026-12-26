@@ -36,6 +36,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "stm32f4xx_it.h"
+#include "rtconfig.h"   /* BSP_USING_UART1 由 rtconfig.h 提供 */
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 /* USER CODE END Includes */
@@ -215,6 +216,9 @@ void SysTick_Handler(void)
 /**
   * @brief This function handles USART1 global interrupt.
   */
+#if !defined(BSP_USING_UART1)
+/* drv_usart.c 在 BSP_USING_UART1 打开时会定义自己的 USART1_IRQHandler，
+ * 此处 CubeMX 版本必须让位，否则链接报 multiply defined。 */
 void USART1_IRQHandler(void)
 {
   /* USER CODE BEGIN USART1_IRQn 0 */
@@ -225,6 +229,7 @@ void USART1_IRQHandler(void)
 
   /* USER CODE END USART1_IRQn 1 */
 }
+#endif /* !BSP_USING_UART1 */
 
 /* USER CODE BEGIN 1 */
 
