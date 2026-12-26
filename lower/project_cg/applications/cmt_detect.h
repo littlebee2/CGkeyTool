@@ -114,8 +114,10 @@ int  cmt_detect_probe_rssi(int ch, rt_uint32_t ms, int *peak, int *avg, int *min
 int  cmt_detect_get_threshold(void);
 int  cmt_detect_set_threshold(int dbm);
 
-/* 每频点驻留时间(ms)：默认 200ms，扫描/细分共用，运行时可调，
- * 有效范围 1..200；set 返回 -RT_EINVAL 表示越界。 */
+/* 每频点驻留时间(ms)：默认 200ms，扫描/细分/守望共用，运行时可调，
+ * 有效范围 1..5000；上位机每次命令携带 dwell 为主控，此值是未带 dwell 时的兜底。
+ * RSSI 统计在驻留窗内等间隔抽最多 200 点，DOUT 边沿在整个窗口内持续累积，
+ * 不受数组长度限制；set 越界返回 -RT_EINVAL。 */
 int  cmt_detect_get_dwell(void);
 int  cmt_detect_set_dwell(int ms);
 

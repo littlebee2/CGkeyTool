@@ -159,13 +159,16 @@ static struct cmt_band_cfg g_bands[CMT_DETECT_BAND_NUM] = {
 #define DET_FINE_OFS             1u      /* 精扫步进 = 2.5kHz */
 #define DET_COARSE_WAIT_MS       6u      /* 跳频点驻留采样窗口(ms)，取 RSSI 峰值 */
 #define DET_FINE_WAIT_MS         6u
-/* 每频点驻留时间默认 200ms（覆盖钥匙突发发射），运行时可调。
- * 可用 cmt_dwell 命令 / {"cmd":"cmt_dwell","dwell":N} 在线调整；
- * 上限与 DET_SAMPLE_CNT 对齐，保证 RSSI 统计与驻留窗等长。 */
-#define DET_DWELL_DEFAULT_MS     200u    /* 默认驻留(ms)，扫描/细分共用 */
+/* 每频点驻留时间默认 200ms（覆盖钥匙突发发射），运行时可调，不再受采样数组长度限制。
+ * 主控在上位机：cmt_scan / cmt_refine / cmt_watch 请求里的 dwell 字段为准（默认200ms）；
+ * 固件 g_dwell_ms 只是「请求未带 dwell」时（如 msh 手动命令）的兜底值，
+ * 仍可用 cmt_dwell 命令 / {"cmd":"cmt_dwell","dwell":N} 在线调整。
+ * 驻留窗可以任意长：RSSI 仅用于统计，在窗内等间隔抽最多 DET_SAMPLE_CNT 个点；
+ * DOUT 边沿由 PIN 中断在整个驻留窗内持续累积，窗口越长越不易漏突发钥匙。 */
+#define DET_DWELL_DEFAULT_MS     200u    /* 默认驻留(ms)，扫描/细分/守望共用 */
 #define DET_DWELL_MIN_MS         1u      /* 最短驻留(ms) */
-#define DET_DWELL_MAX_MS         200u    /* 最长驻留(ms)，等于采样点上限 */
-#define DET_SAMPLE_CNT           200u    /* RSSI 采样数组上限(每次 1ms) */
+#define DET_DWELL_MAX_MS         5000u   /* 最长驻留(ms)，可设到 5s/点 */
+#define DET_SAMPLE_CNT           200u    /* RSSI 统计数组上限：驻留窗内等间隔抽取的点数 */
 #define DET_REFINE_STEPS         16u     /* 细分点数：FH_CHANNEL 0..16 => 0..40kHz(2.5kHz/步) */
 #define DET_OOK_SPAN_DBM         8       /* RSSI 起伏 >= 此值(dB)视为 OOK/ASK 幅度键控特征（弱证据） */
 #define DET_BIMODAL_GAP_DBM      6       /* RSSI 双峰最小间距(dB)，OOK 强特征 */
@@ -457,12 +460,22 @@ static void det_analyze(rt_int32_t ch, rt_uint32_t *rssi_u, rt_uint16_t n_ok,
     r->width_us = med;
 }
 
+/* 驻留窗超过 RSSI 统计数组长度时，按 step(ms) 等间隔抽样，
+ * 使任意长的驻留都能覆盖整个窗口而不溢出数组。
+ * DOUT 边沿由 PIN 中断在整个驻留窗内持续累积，不参与抽样。 */
+static rt_uint32_t det_rssi_step(rt_uint32_t dwell_ms)
+{
+    rt_uint32_t step = (dwell_ms + DET_SAMPLE_CNT - 1u) / DET_SAMPLE_CNT;
+    return step ? step : 1u;
+}
+
 /* 采集 dwell_ms 的 RSSI 起伏 + 统计 DOUT 脉宽（中位数/抖动/估计波特率）
- * dwell_ms 来自 cmt_detect_get_dwell()，已限制在 DET_SAMPLE_CNT 以内。 */
+ * dwell_ms 来自 cmt_detect_get_dwell()，可大于 DET_SAMPLE_CNT。 */
 static void det_sample(rt_int32_t ch, rt_uint32_t dwell_ms, struct cmt_detect_result *r)
 {
     rt_uint32_t rssi_u[DET_SAMPLE_CNT];
-    rt_uint16_t n_ok = 0u, s;
+    rt_uint16_t n_ok = 0u;
+    rt_uint32_t s, step = det_rssi_step(dwell_ms);
 
     r->rssi_gap = 0;
     r->low_pct = 0u;
@@ -475,7 +488,8 @@ static void det_sample(rt_int32_t ch, rt_uint32_t dwell_ms, struct cmt_detect_re
     det_edge_clear(ch);
     for (s = 0u; s < dwell_ms; s++) {
         int dbm;
-        if (det_read_rssi(ch, &dbm) == RT_EOK && n_ok < DET_SAMPLE_CNT) {
+        if ((s % step) == 0u && det_read_rssi(ch, &dbm) == RT_EOK &&
+            n_ok < DET_SAMPLE_CNT) {
             rssi_u[n_ok++] = (rt_uint32_t)(dbm + 128);  /* 偏移成正数以便复用 sort_u32 */
         }
         rt_thread_mdelay(1u);
@@ -810,7 +824,8 @@ static void det_watch(int b0, int b1, int b2)
     const struct cmt_bank_set *bs[CMT_CH_NUM] = { RT_NULL, RT_NULL, RT_NULL };
     rt_uint32_t score[CMT_CH_NUM] = { 0u, 0u, 0u };
     rt_uint32_t dwell = (rt_uint32_t)cmt_detect_get_dwell();
-    rt_uint16_t s, k;
+    rt_uint32_t s, step = det_rssi_step(dwell);
+    rt_uint16_t k;
     rt_int32_t i;
     rt_int32_t winner = -1, best_carrier = -1;
     rt_uint32_t best_score = 0u;
@@ -834,7 +849,8 @@ static void det_watch(int b0, int b1, int b2)
     for (s = 0u; s < dwell; s++) {
         for (i = 0; i < (int)CMT_CH_NUM; i++) {
             int dbm;
-            if (bs[i] && det_read_rssi(i, &dbm) == RT_EOK &&
+            if (bs[i] && (s % step) == 0u &&
+                det_read_rssi(i, &dbm) == RT_EOK &&
                 n_ok[i] < DET_SAMPLE_CNT) {
                 rssi_buf[i][n_ok[i]++] = (rt_uint32_t)(dbm + 128);
             }
@@ -1096,8 +1112,8 @@ int cmt_detect_set_threshold(int dbm)
     return RT_EOK;
 }
 
-/* 每频点驻留时间(ms)：默认 200ms，扫描/细分共用，运行时可调。
- * 有效范围 DET_DWELL_MIN_MS..DET_DWELL_MAX_MS，越界返回 -RT_EINVAL 且不修改。 */
+/* 每频点驻留时间(ms)：默认 200ms，扫描/细分/守望共用，运行时可调。
+ * 有效范围 DET_DWELL_MIN_MS..DET_DWELL_MAX_MS(1..5000)，越界返回 -RT_EINVAL 且不修改。 */
 int cmt_detect_get_dwell(void)
 {
     return (int)g_dwell_ms;
@@ -1238,7 +1254,7 @@ static void cmt_dwell(int argc, char **argv)
     rt_kprintf("per-frequency dwell = %dms (default %ums)\n",
                cmt_detect_get_dwell(), (unsigned)DET_DWELL_DEFAULT_MS);
 }
-MSH_CMD_EXPORT(cmt_dwell, get/set per-frequency dwell ms: cmt_dwell [1..200]);
+MSH_CMD_EXPORT(cmt_dwell, get/set per-frequency dwell ms: cmt_dwell [1..5000]);
 
 static void cmt_apply(int argc, char **argv)
 {

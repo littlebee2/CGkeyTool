@@ -337,21 +337,27 @@ static void u1_handle_line(char *s)
     }
     else if (!rt_strcmp(cmd, "cmt_thr"))
     {
-        /* 无 thr 字段则只查询；带 thr 则设置门限（-120..0，建议 -100~-90） */
+        /* 无 thr 字段则只查询；带 thr 则设置门限（-120..0，建议 -100~-90）。
+         * 上位机每个命令都随请求带 dwell，这里同步一次，保证固件兜底值与上位机一致。 */
         if (u1_get_int(s, "thr", &thr) && cmt_detect_set_threshold(thr) != RT_EOK)
         {
             rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"thr\",\"id\":%d}", id);
         }
+        else if (u1_get_int(s, "dwell", &ms) && cmt_detect_set_dwell(ms) != RT_EOK)
+        {
+            rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"dwell\",\"id\":%d}", id);
+        }
         else
         {
-            rt_snprintf(m, sizeof m, "{\"ok\":true,\"id\":%d,\"thr\":%d}",
-                        id, cmt_detect_get_threshold());
+            rt_snprintf(m, sizeof m,
+                        "{\"ok\":true,\"id\":%d,\"thr\":%d,\"dwell\":%d}",
+                        id, cmt_detect_get_threshold(), cmt_detect_get_dwell());
         }
         uart1_json_reply(m);
     }
     else if (!rt_strcmp(cmd, "cmt_dwell"))
     {
-        /* 无 dwell 字段则只查询；带 dwell 则设置每频点驻留(1..200ms) */
+        /* 无 dwell 字段则只查询；带 dwell 则设置每频点驻留(1..5000ms) */
         int dwell = 0;
         if (u1_get_int(s, "dwell", &dwell) && cmt_detect_set_dwell(dwell) != RT_EOK)
             rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"dwell\",\"id\":%d}", id);
