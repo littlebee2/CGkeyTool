@@ -479,6 +479,46 @@ static void u1_handle_line(char *s)
         }
         uart1_json_reply(m);
     }
+    else if (!rt_strcmp(cmd, "cmt_watch"))
+    {
+        /* 三通道分频点守望：bands=[b0,b1,b2]（通道0/1/2各自频段idx，-1跳过）；
+         * 也兼容 b0/b1/b2 单键。可选 thr/dwell 同步设置。 */
+        int b[3] = { -1, -1, -1 };
+        const char *p = u1_find_value(s, "bands");
+        if (p && *p == '[')
+        {
+            int k;
+            p++;
+            for (k = 0; k < 3; k++)
+            {
+                while (*p == ' ' || *p == ',' || *p == '\t') p++;
+                if (*p == '-') { b[k] = 0; p++; while (*p >= '0' && *p <= '9') { b[k] = b[k] * 10 + (*p - '0'); p++; } b[k] = -b[k]; }
+                else if (*p >= '0' && *p <= '9') { b[k] = 0; while (*p >= '0' && *p <= '9') { b[k] = b[k] * 10 + (*p - '0'); p++; } }
+                else break;
+            }
+        }
+        u1_get_int(s, "b0", &b[0]);
+        u1_get_int(s, "b1", &b[1]);
+        u1_get_int(s, "b2", &b[2]);
+        if (u1_get_int(s, "thr", &thr) && cmt_detect_set_threshold(thr) != RT_EOK)
+            rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"thr\",\"id\":%d}", id);
+        else if (u1_get_int(s, "dwell", &ms) && cmt_detect_set_dwell(ms) != RT_EOK)
+            rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"dwell\",\"id\":%d}", id);
+        else
+        {
+            ret = cmt_detect_watch(b[0], b[1], b[2]);
+            if (ret == -RT_EBUSY)
+                rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"busy\",\"id\":%d}", id);
+            else if (ret != RT_EOK)
+                rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"arg\",\"id\":%d}", id);
+            else
+                rt_snprintf(m, sizeof m,
+                    "{\"ok\":true,\"id\":%d,\"bands\":[%d,%d,%d],\"thr\":%d,\"dwell\":%d}",
+                    id, b[0], b[1], b[2],
+                    cmt_detect_get_threshold(), cmt_detect_get_dwell());
+        }
+        uart1_json_reply(m);
+    }
     else
     {
         rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"cmd\",\"id\":%d}", id);

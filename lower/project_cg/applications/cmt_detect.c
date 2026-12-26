@@ -202,8 +202,9 @@ static volatile rt_uint32_t g_dwell_ms = DET_DWELL_DEFAULT_MS; /* 运行时每�
 static rt_int32_t         g_ch = 0;
 static rt_int32_t         g_band_req = -1;
 static rt_int32_t         g_rounds = 1;
-static rt_int32_t         g_mode = 0;      /* 0=频段扫描 1=选中频点细分 */
+static rt_int32_t         g_mode = 0;      /* 0=频段扫描 1=选中频点细分 2=三通道守望 */
 static rt_int32_t         g_profile = -1;  /* 细分时使用的解调配置 idx */
+static rt_int32_t         g_watch_b[CMT_CH_NUM] = { -1, -1, -1 }; /* 三通道守望各自的频段 idx */
 
 static void det_edge_clear(rt_int32_t ch)
 {
@@ -375,36 +376,18 @@ static void sort_u32(rt_uint32_t *a, rt_uint16_t n)
     }
 }
 
-/* 采集 dwell_ms 的 RSSI 起伏 + 统计 DOUT 脉宽（中位数/抖动/估计波特率）
- * dwell_ms 来自 cmt_detect_get_dwell()，已限制在 DET_SAMPLE_CNT 以内。 */
-static void det_sample(rt_int32_t ch, rt_uint32_t dwell_ms, struct cmt_detect_result *r)
+/* 分析已采集的 RSSI 序列 + 该通道 DOUT 边沿，填充 r 的统计字段。
+ * 采样与分析分离，使三通道守望能在同一驻留窗内并行采 RSSI，再逐路分析。 */
+static void det_analyze(rt_int32_t ch, rt_uint32_t *rssi_u, rt_uint16_t n_ok,
+                        struct cmt_detect_result *r)
 {
     rt_uint32_t widths[DET_EDGE_MAX];
-    rt_uint32_t rssi_u[DET_SAMPLE_CNT];
     rt_uint16_t n = 0u;
-    rt_uint16_t i, s;
+    rt_uint16_t i;
     rt_uint32_t med, lo, hi;
     rt_uint32_t gap = 0u, split = 0u, total, low_n, high_n, low_span, high_span;
     rt_uint64_t sum = 0;
     rt_uint32_t dev_sum = 0;
-    rt_uint32_t n_ok = 0u;
-
-    r->rssi_gap = 0;
-    r->low_pct = 0u;
-    r->bimodal = 0u;
-    r->conf = 0u;
-    r->ask_score = 0u;
-    r->fsk_score = 0u;
-    r->why = "none";
-
-    det_edge_clear(ch);
-    for (s = 0u; s < dwell_ms; s++) {
-        int dbm;
-        if (det_read_rssi(ch, &dbm) == RT_EOK && n_ok < DET_SAMPLE_CNT) {
-            rssi_u[n_ok++] = (rt_uint32_t)(dbm + 128);  /* 偏移成正数以便复用 sort_u32 */
-        }
-        rt_thread_mdelay(1u);
-    }
 
     /* 分位起伏：排序后剔除首尾各 10% 离群样本，避免芯片未锁定时偶发的
      * 极低 RSSI 码值把 max-min 撑到 100dB+ 造成假 OOK；真实 OOK 的
@@ -472,6 +455,32 @@ static void det_sample(rt_int32_t ch, rt_uint32_t dwell_ms, struct cmt_detect_re
         r->baud = 1000000u / med;   /* NRZ: 1 bit ≈ 1 个边沿间隔 */
     }
     r->width_us = med;
+}
+
+/* 采集 dwell_ms 的 RSSI 起伏 + 统计 DOUT 脉宽（中位数/抖动/估计波特率）
+ * dwell_ms 来自 cmt_detect_get_dwell()，已限制在 DET_SAMPLE_CNT 以内。 */
+static void det_sample(rt_int32_t ch, rt_uint32_t dwell_ms, struct cmt_detect_result *r)
+{
+    rt_uint32_t rssi_u[DET_SAMPLE_CNT];
+    rt_uint16_t n_ok = 0u, s;
+
+    r->rssi_gap = 0;
+    r->low_pct = 0u;
+    r->bimodal = 0u;
+    r->conf = 0u;
+    r->ask_score = 0u;
+    r->fsk_score = 0u;
+    r->why = "none";
+
+    det_edge_clear(ch);
+    for (s = 0u; s < dwell_ms; s++) {
+        int dbm;
+        if (det_read_rssi(ch, &dbm) == RT_EOK && n_ok < DET_SAMPLE_CNT) {
+            rssi_u[n_ok++] = (rt_uint32_t)(dbm + 128);  /* 偏移成正数以便复用 sort_u32 */
+        }
+        rt_thread_mdelay(1u);
+    }
+    det_analyze(ch, rssi_u, n_ok, r);
 }
 
 /* 解调质量评分：能解出稳定码流才得分，抖动越小、边沿越多分越高 */
@@ -787,6 +796,123 @@ static void det_refine_band(rt_int32_t ch, rt_int32_t idx, rt_int32_t profile,
     }
 }
 
+/* 三通道分频点守望 + 码流交叉确认：
+ * 通道 0/1/2 分别整组写入 band0/1/2（各自 profiles[0]）并同时驻留 RX，
+ * 在同一个驻留窗内并行采三路 RSSI + DOUT 边沿，逐路评分。
+ * 交叉确认核心：只有解出稳定码流(score>0)的通道才算真命中；RSSI 强但
+ * 无稳定码流的通道是邻道泄漏/失谐干扰，用来拆掉「一串相邻频点都命中」。 */
+static void det_watch(int b0, int b1, int b2)
+{
+    static rt_uint32_t rssi_buf[CMT_CH_NUM][DET_SAMPLE_CNT];
+    int bands[CMT_CH_NUM] = { b0, b1, b2 };
+    struct cmt_detect_result r[CMT_CH_NUM];
+    rt_uint16_t n_ok[CMT_CH_NUM] = { 0u, 0u, 0u };
+    const struct cmt_bank_set *bs[CMT_CH_NUM] = { RT_NULL, RT_NULL, RT_NULL };
+    rt_uint32_t score[CMT_CH_NUM] = { 0u, 0u, 0u };
+    rt_uint32_t dwell = (rt_uint32_t)cmt_detect_get_dwell();
+    rt_uint16_t s, k;
+    rt_int32_t i;
+    rt_int32_t winner = -1, best_carrier = -1;
+    rt_uint32_t best_score = 0u;
+    int best_dbm = -128;
+    char line[320];
+
+    /* 逐路整组写 bank 并进 RX（互不干扰：各路独立 CS/FCS/DOUT） */
+    for (i = 0; i < (int)CMT_CH_NUM; i++) {
+        const struct cmt_band_cfg *b;
+        rt_memset(&r[i], 0, sizeof r[i]);
+        if (bands[i] < 0 || bands[i] >= (int)CMT_DETECT_BAND_NUM) continue;
+        b = &g_bands[bands[i]];
+        if (b->profile_num == 0u || !b->profiles[0]) continue;
+        bs[i] = b->profiles[0];
+        det_apply_bank(i, bs[i], DET_FINE_OFS, 0u);
+    }
+
+    /* 三路均进 RX 后，清空边沿缓冲，开始统一驻留窗 */
+    det_edge_clear_all();
+    rt_memset(rssi_buf, 0, sizeof rssi_buf);
+    for (s = 0u; s < dwell; s++) {
+        for (i = 0; i < (int)CMT_CH_NUM; i++) {
+            int dbm;
+            if (bs[i] && det_read_rssi(i, &dbm) == RT_EOK &&
+                n_ok[i] < DET_SAMPLE_CNT) {
+                rssi_buf[i][n_ok[i]++] = (rt_uint32_t)(dbm + 128);
+            }
+        }
+        rt_thread_mdelay(1u);
+    }
+
+    /* 逐路分析 RSSI 起伏/双峰 + DOUT 码流，并按码流稳定性交叉确认 */
+    for (i = 0; i < (int)CMT_CH_NUM; i++) {
+        const struct cmt_band_cfg *b;
+        const char *mod_str, *bank_name;
+        int peak = -128;
+
+        if (!bs[i]) continue;
+        b = &g_bands[bands[i]];
+        det_analyze(i, rssi_buf[i], n_ok[i], &r[i]);
+        score[i] = det_score(&r[i]);
+        r[i].band_idx = bands[i];
+        rt_snprintf(r[i].band, sizeof r[i].band, "%s", b->name);
+        r[i].freq_hz = b->base_hz;
+        r[i].chnl = 0u;
+        r[i].found = (r[i].rssi_max >= g_rssi_thr) ? RT_TRUE : RT_FALSE;
+        if (n_ok[i] > 0u) {
+            peak = -128;
+            for (k = 0u; k < n_ok[i]; k++) {
+                int d = (int)rssi_buf[i][k] - 128;
+                if (d > peak) peak = d;
+            }
+        }
+        r[i].rssi_dbm = peak;
+        bank_name = bs[i]->mod_name ? bs[i]->mod_name : "";
+        mod_str = (peak >= g_rssi_thr)
+                  ? det_classify(&r[i], bank_name, score[i]) : "NONE";
+
+        /* 交叉确认：码流稳定分最高者为真实钥匙；无稳定码流时记最强载波供参考 */
+        if (score[i] > best_score) {
+            best_score = score[i];
+            winner = i;
+        }
+        if (peak >= g_rssi_thr && peak > best_dbm) {
+            best_dbm = peak;
+            best_carrier = i;
+        }
+
+        rt_snprintf(line, sizeof line,
+            "{\"ev\":\"rf_watch\",\"slot\":%d,\"ch\":%d,\"band\":\"%s\","
+            "\"band_idx\":%d,\"freq\":%u,\"rssi\":%d,\"span\":%d,"
+            "\"mod\":\"%s\",\"bank\":\"%s\",\"baud\":%u,\"edges\":%u,"
+            "\"jitter\":%u,\"score\":%u,\"stream_ok\":%d,\"conf\":%u,\"why\":\"%s\"}",
+            i, i, r[i].band, bands[i], (unsigned)r[i].freq_hz, peak,
+            (int)r[i].rssi_span, mod_str, bank_name,
+            (unsigned)r[i].baud, (unsigned)r[i].edges,
+            (unsigned)r[i].jitter_pct, (unsigned)score[i],
+            score[i] > 0u ? 1 : 0, (unsigned)r[i].conf,
+            r[i].why ? r[i].why : "");
+        uart1_json_send(line);
+    }
+
+    /* 汇总：唯一真命中=winner；若三路都无稳定码流，winner=-1 */
+    if (winner >= 0) {
+        rt_snprintf(line, sizeof line,
+            "{\"ev\":\"rf_watch_done\",\"winner\":%d,\"ch\":%d,"
+            "\"band_idx\":%d,\"band\":\"%s\",\"freq\":%u,\"rssi\":%d,"
+            "\"score\":%u,\"carrier\":%d,\"dwell\":%u,\"thr\":%d}",
+            winner, winner, bands[winner], g_bands[bands[winner]].name,
+            (unsigned)g_bands[bands[winner]].base_hz,
+            (int)r[winner].rssi_dbm, (unsigned)score[winner],
+            best_carrier, (unsigned)dwell, cmt_detect_get_threshold());
+    } else {
+        rt_snprintf(line, sizeof line,
+            "{\"ev\":\"rf_watch_done\",\"winner\":-1,\"ch\":-1,"
+            "\"band_idx\":-1,\"band\":\"\",\"freq\":0,\"rssi\":%d,"
+            "\"score\":0,\"carrier\":%d,\"dwell\":%u,\"thr\":%d}",
+            best_dbm, best_carrier, (unsigned)dwell, cmt_detect_get_threshold());
+    }
+    uart1_json_send(line);
+}
+
 /* 后台扫描线程 */
 static void det_thread_entry(void *param)
 {
@@ -805,7 +931,11 @@ static void det_thread_entry(void *param)
         found = 0; scanned = 0; skipped = 0;
         det_edge_clear_all();
 
-        if (mode == 1) {
+        if (mode == 2) {
+            /* 三通道分频点守望 + 码流交叉确认 */
+            det_watch(g_watch_b[0], g_watch_b[1], g_watch_b[2]);
+            scanned = CMT_CH_NUM;
+        } else if (mode == 1) {
             /* 选中频点细分找最精准频点 */
             if (band_req >= 0 && band_req < (int)CMT_DETECT_BAND_NUM &&
                 g_bands[band_req].profile_num > 0u && g_bands[band_req].profiles[0]) {
@@ -867,6 +997,24 @@ int cmt_detect_refine(int ch, int band_idx, int profile)
     g_profile = profile;
     g_rounds = 1;
     g_mode = 1;
+    g_busy = RT_TRUE;
+    rt_sem_release(g_start_sem);
+    return RT_EOK;
+}
+
+int cmt_detect_watch(int band0, int band1, int band2)
+{
+    if (!g_start_sem || g_busy) return -RT_EBUSY;
+    if ((band0 >= (int)CMT_DETECT_BAND_NUM) ||
+        (band1 >= (int)CMT_DETECT_BAND_NUM) ||
+        (band2 >= (int)CMT_DETECT_BAND_NUM)) return -RT_EINVAL;
+    /* 至少一路是有效频段 */
+    if (band0 < 0 && band1 < 0 && band2 < 0) return -RT_EINVAL;
+
+    g_watch_b[0] = band0;
+    g_watch_b[1] = band1;
+    g_watch_b[2] = band2;
+    g_mode = 2;
     g_busy = RT_TRUE;
     rt_sem_release(g_start_sem);
     return RT_EOK;
@@ -1109,3 +1257,19 @@ static void cmt_apply(int argc, char **argv)
     }
 }
 MSH_CMD_EXPORT(cmt_apply, apply band config to channel: cmt_apply [ch] [band_idx] [profile]);
+
+static void cmt_watch(int argc, char **argv)
+{
+    int b0 = -1, b1 = -1, b2 = -1;
+    int ret;
+    if (argc > 1) b0 = atoi(argv[1]);
+    if (argc > 2) b1 = atoi(argv[2]);
+    if (argc > 3) b2 = atoi(argv[3]);
+    ret = cmt_detect_watch(b0, b1, b2);
+    if (ret == RT_EOK)
+        rt_kprintf("cmt_watch started (ch0=%d, ch1=%d, ch2=%d, dwell=%dms)\n",
+                   b0, b1, b2, cmt_detect_get_dwell());
+    else
+        rt_kprintf("cmt_watch failed: %d\n", ret);
+}
+MSH_CMD_EXPORT(cmt_watch, 3-channel watch + stream cross-check: cmt_watch [b0] [b1] [b2]);

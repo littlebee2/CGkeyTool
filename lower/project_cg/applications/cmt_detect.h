@@ -77,6 +77,15 @@ struct cmt_detect_result {
  * 返回 -RT_EBUSY 表示上一次扫描尚未结束。 */
 int  cmt_detect_start(int ch, int band_idx, int rounds);
 
+/* 三通道分频点守望 + 码流交叉确认：把 3 个候选频段(band0/1/2，各自通道 0/1/2，
+ * -1 表示跳过该路)分别整组写入对应通道并同时驻留 RX，在一个驻留窗内并行采
+ * 三路 RSSI 与 DOUT 码流，各自试解调判码流稳定性(det_score)。
+ * 交叉确认：只有解出稳定码流(score>0)的通道才算真命中，RSSI 强但无稳定
+ * 码流的判为邻道/失谐干扰，用来剔除「一串相邻频点同时命中」的假象。
+ * 每路上报一条 ev=rf_watch(带 ch/slot/score/stream_ok/winner)，最后上报
+ * ev=rf_watch_done(带 winner 通道与频段)。异步执行，立即返回。 */
+int  cmt_detect_watch(int band0, int band1, int band2);
+
 /* 在选中频段上细分找最精准频点：以 RFPDK 基准频点为起点，按 2.5kHz/步
  * 向上逐点驻留 cmt_detect_get_dwell() ms（默认 200ms）采 RSSI 峰值，
  * 取最强点驻留 RX 并上报精确频点。
