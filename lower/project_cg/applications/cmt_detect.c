@@ -564,19 +564,22 @@ static const char *det_classify(struct cmt_detect_result *r,
     return "UNKNOWN";
 }
 
-/* 上报一条检测结果 */
+/* 上报一条检测结果。
+ * 固件只上报 DOUT 原始脉宽中位数 width（以及 edges/jitter 等观测量），
+ * 不上报 baud：码元速率由上位机按 1e6/width 估算，避免两端各推一次、
+ * 且上位机可随时改估算口径而无需重新烧固件。内部 r->baud 仅供 det_score 判分。 */
 static void det_report_result(const struct cmt_detect_result *r,
                               const char *mod_str, const char *bank_str)
 {
     char line[320];
     rt_snprintf(line, sizeof line,
         "{\"ev\":\"rf\",\"band\":\"%s\",\"freq\":%u,\"rssi\":%d,"
-        "\"mod\":\"%s\",\"bank\":\"%s\",\"baud\":%u,\"width\":%u,"
+        "\"mod\":\"%s\",\"bank\":\"%s\",\"width\":%u,"
         "\"jitter\":%u,\"edges\":%u,\"span\":%d,\"chnl\":%u,"
         "\"gap\":%d,\"low\":%u,\"ask\":%u,\"fsk\":%u,\"conf\":%u,\"why\":\"%s\"}",
         r->band, (unsigned)r->freq_hz, (int)r->rssi_dbm,
         mod_str ? mod_str : "NONE", bank_str ? bank_str : "",
-        (unsigned)r->baud, (unsigned)r->width_us,
+        (unsigned)r->width_us,
         (unsigned)r->jitter_pct, (unsigned)r->edges, (int)r->rssi_span,
         (unsigned)r->chnl, (int)r->rssi_gap, (unsigned)r->low_pct,
         (unsigned)r->ask_score, (unsigned)r->fsk_score,
@@ -898,11 +901,11 @@ static void det_watch(int b0, int b1, int b2)
         rt_snprintf(line, sizeof line,
             "{\"ev\":\"rf_watch\",\"slot\":%d,\"ch\":%d,\"band\":\"%s\","
             "\"band_idx\":%d,\"freq\":%u,\"rssi\":%d,\"span\":%d,"
-            "\"mod\":\"%s\",\"bank\":\"%s\",\"baud\":%u,\"edges\":%u,"
+            "\"mod\":\"%s\",\"bank\":\"%s\",\"width\":%u,\"edges\":%u,"
             "\"jitter\":%u,\"score\":%u,\"stream_ok\":%d,\"conf\":%u,\"why\":\"%s\"}",
             i, i, r[i].band, bands[i], (unsigned)r[i].freq_hz, peak,
             (int)r[i].rssi_span, mod_str, bank_name,
-            (unsigned)r[i].baud, (unsigned)r[i].edges,
+            (unsigned)r[i].width_us, (unsigned)r[i].edges,
             (unsigned)r[i].jitter_pct, (unsigned)score[i],
             score[i] > 0u ? 1 : 0, (unsigned)r[i].conf,
             r[i].why ? r[i].why : "");

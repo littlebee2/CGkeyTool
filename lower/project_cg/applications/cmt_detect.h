@@ -57,8 +57,8 @@ struct cmt_detect_result {
     rt_int32_t  rssi_min;
     rt_int32_t  rssi_span;           /* 采样窗内 RSSI 起伏(dB)，OOK/ASK 判别主特征 */
     rt_uint32_t mod;                 /* CMT_MOD_* */
-    rt_uint32_t baud;                /* 估计码元速率 bps */
-    rt_uint32_t width_us;            /* 中位脉宽 us */
+    rt_uint32_t baud;                /* 内部估计码元速率 bps（仅供 det_score 判分，不上报） */
+    rt_uint32_t width_us;            /* 中位脉宽 us：上报原始值，上位机据此算波特率 */
     rt_uint32_t jitter_pct;          /* 脉宽抖动百分比 (0~100) */
     rt_uint16_t edges;               /* 采样窗内 DOUT 边沿数 */
     rt_uint16_t chnl;                /* 细分命中的 FH_CHANNEL（0=RFPDK 基准频点） */
