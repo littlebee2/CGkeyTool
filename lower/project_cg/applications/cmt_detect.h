@@ -2,13 +2,15 @@
  * Copyright (c) 2026, CG-TestTool2
  * SPDX-License-Identifier: Apache-2.0
  *
- * cmt_detect.h - 近距离遥控钥匙载波频率与调制信号检测（CMT2300A 多频段）
+ * cmt_detect.h - 近距离遥控钥匙常见频率细变频锁定（CMT2300A）
  *
- * 工作方式：
- *   1) 逐频段写入 RFPDK 生成的频率区寄存器(0x18~0x1F)，进入 RX；
- *   2) 用快速跳频(FREQ_OFS/FREQ_CHNL)粗扫 RSSI 找载波峰，再精扫定频点；
- *   3) 在峰值频点采集 DOUT 边沿脉宽，估计码元宽度/波特率并判别调制类型；
- *   4) 通过 UART1 NDJSON 主动上报 {"ev":"rf",...} / {"ev":"rf_done",...}。
+ * 固定常见频率流程（后台线程，非阻塞）：
+ *   只扫描 4 组常见频率：433.92M / 433.660M / 434.200M / 315.00M；
+ *   每组分配 3s（上位机可调）按 2.5kHz/步细变频扫 FH_CHANNEL 0..16；
+ *   任一点 RSSI > 锁定门限(默认 -30dBm) 即锁定该组并立即切下一组；
+ *   一轮未凑满指定组数(默认 2 组)时，下一轮排除已锁定组继续细变频，
+ *   直到凑满指定组数或收到 cmt_stop。
+ *   通过 UART1 NDJSON 主动上报 ev=rf_start / rf_tune / rf_round / rf / rf_done。
  *
  * 重要前提：
  *   CMT2300A 的每频段频率区寄存器必须由 RFPDK 针对该频点与匹配网络生成，
@@ -24,6 +26,12 @@
 #define CMT_DETECT_BAND_NUM     20u
 #define CMT_DETECT_BAND_NAME    16
 #define CMT_DETECT_MAX_PROFILES 2u
+
+/* 常见频率细变频锁定参数 */
+#define CMT_DETECT_TARGET_DEF      2u      /* 需要锁定的频率组数（上位机可配 1..4） */
+#define CMT_DETECT_TARGET_MAX      4u
+#define CMT_DETECT_LOCK_THR_DEF   (-30)    /* 锁定门限(dBm)：RSSI > 此值即锁定，默认 -30 */
+#define CMT_DETECT_GROUP_MS_DEF    3000u   /* 每组细变频总时长(ms)，默认 3000ms */
 
 struct cmt_bank_set;
 
@@ -46,7 +54,7 @@ struct cmt_band_cfg {
     const struct cmt_bank_set *profiles[CMT_DETECT_MAX_PROFILES];
 };
 
-/* 单次检测结果（每个命中频点上报一次） */
+/* 单次检测结果（每轮细扫上报一次） */
 struct cmt_detect_result {
     rt_bool_t   found;               /* RT_TRUE=发现有效载波 */
     rt_int32_t  band_idx;
@@ -61,6 +69,11 @@ struct cmt_detect_result {
     rt_uint32_t width_us;            /* 中位脉宽 us：上报原始值，上位机据此算波特率 */
     rt_uint32_t jitter_pct;          /* 脉宽抖动百分比 (0~100) */
     rt_uint16_t edges;               /* 采样窗内 DOUT 边沿数 */
+    rt_uint16_t max_run;             /* 最长连续「规律编码」相邻脉宽对数（>=8 成立） */
+    rt_uint8_t  regular;             /* 1=检出规律编码 */
+    rt_uint8_t  locked;              /* 1=RSSI 超锁定门限，已锁定该组 */
+    rt_uint8_t  stage;               /* 1=第一阶段识别 2=常见频率细变频 */
+    rt_uint8_t  slot;                /* 第二阶段所属候选组序号 0..1 */
     rt_uint16_t chnl;                /* 细分命中的 FH_CHANNEL（0=RFPDK 基准频点） */
     rt_int32_t  rssi_gap;            /* RSSI 双峰间距(dB)，OOK 强特征 */
     rt_uint8_t  low_pct;             /* 低电平簇样本占比(%) */
@@ -68,27 +81,24 @@ struct cmt_detect_result {
     rt_uint8_t  conf;                /* 调制判别置信度 0..100 */
     rt_uint32_t ask_score;           /* ASK-bank 试解调最优得分 */
     rt_uint32_t fsk_score;           /* FSK-bank 试解调最优得分 */
+    rt_uint32_t streak;              /* 最长连续超门限采样次数(稳定性判据) */
+    rt_int32_t  snr;                 /* 峰值高出底噪的幅度(dB) */
     const char *why;                 /* 判别依据短串（静态字符串） */
 };
 
-/* 异步启动扫描：band_idx < 0 表示扫全部有效频段，否则只扫指定频段。
- * rounds 为扫描轮数(<=0 视为 1)，命中即提前结束；立即返回，
- * 结果由后台线程经 uart1_json_send 主动上报。
+/* 异步启动常见频率细变频锁定扫描：固定扫 4 组常见频率，每组 3s 细变频，
+ * RSSI > 锁定门限即锁定并切下一组；一轮未凑满 target 组时排除已锁定组
+ * 继续下一轮，直到凑满 target 或 cmt_detect_stop()。
+ * rounds 为最大轮数(<=0 视为 1)，loop>0 时不限轮数持续轮询。
+ * 立即返回，结果由后台线程经 uart1_json_send 主动上报。
  * 返回 -RT_EBUSY 表示上一次扫描尚未结束。 */
-int  cmt_detect_start(int ch, int band_idx, int rounds);
+int  cmt_detect_start(int ch, int band_idx, int rounds, int loop);
 
-/* 三通道分频点守望 + 码流交叉确认：把 3 个候选频段(band0/1/2，各自通道 0/1/2，
- * -1 表示跳过该路)分别整组写入对应通道并同时驻留 RX，在一个驻留窗内并行采
- * 三路 RSSI 与 DOUT 码流，各自试解调判码流稳定性(det_score)。
- * 交叉确认：只有解出稳定码流(score>0)的通道才算真命中，RSSI 强但无稳定
- * 码流的判为邻道/失谐干扰，用来剔除「一串相邻频点同时命中」的假象。
- * 每路上报一条 ev=rf_watch(带 ch/slot/score/stream_ok/winner)，最后上报
- * ev=rf_watch_done(带 winner 通道与频段)。异步执行，立即返回。 */
-int  cmt_detect_watch(int band0, int band1, int band2);
+/* 停止持续轮询（loop 模式下由上位机下发 cmt_stop） */
+int  cmt_detect_stop(void);
 
 /* 在选中频段上细分找最精准频点：以 RFPDK 基准频点为起点，按 2.5kHz/步
- * 向上逐点驻留 cmt_detect_get_dwell() ms（默认 200ms）采 RSSI 峰值，
- * 取最强点驻留 RX 并上报精确频点。
+ * 向上逐点快采 RSSI，取最强点驻留 RX 并上报精确频点。
  * AN197 的 FH_CHANNEL 为无符号加法，只能向上偏移；profile<0 用 profiles[0]。
  * 异步执行，立即返回；扫描/细分进行中返回 -RT_EBUSY。 */
 int  cmt_detect_refine(int ch, int band_idx, int profile);
@@ -109,17 +119,19 @@ int  cmt_detect_read_rssi(int ch, int *dbm);
 /* 连续采样 ms 毫秒 RSSI，返回峰值/均值/谷值，用于实板确认底噪、选门限 */
 int  cmt_detect_probe_rssi(int ch, rt_uint32_t ms, int *peak, int *avg, int *min);
 
-/* 运行时 RSSI 检测门限(dBm)：默认 -95（-100~-90 区间中点），
+/* 运行时锁定门限(dBm)：默认 -30，RSSI > 此值即锁定该组；
  * 有效范围 -120..0；set 返回 -RT_EINVAL 表示越界。 */
 int  cmt_detect_get_threshold(void);
 int  cmt_detect_set_threshold(int dbm);
 
-/* 每频点驻留时间(ms)：默认 200ms，扫描/细分/守望共用，运行时可调，
- * 有效范围 1..5000；上位机每次命令携带 dwell 为主控，此值是未带 dwell 时的兜底。
- * RSSI 统计在驻留窗内等间隔抽最多 200 点，DOUT 边沿在整个窗口内持续累积，
- * 不受数组长度限制；set 越界返回 -RT_EINVAL。 */
+/* 每组细变频总时长(ms)：默认 3000ms，运行时可调，有效范围 100..5000；
+ * 上位机每次命令携带 dwell 为主控，此值是未带 dwell 时的兜底。 */
 int  cmt_detect_get_dwell(void);
 int  cmt_detect_set_dwell(int ms);
+
+/* 需要锁定的频率组数(1..4)：默认 2，由 cmt_scan 的 target 下发。 */
+int  cmt_detect_get_target(void);
+int  cmt_detect_set_target(int n);
 
 /* 取频段表某项（供上位机 JSON 查询，越界返回 RT_NULL） */
 const struct cmt_band_cfg *cmt_detect_get_band(int idx);

@@ -27,6 +27,10 @@
 #define CMT_BANK_SET_BB_SIZE       29u
 #define CMT_BANK_SET_TX_SIZE       11u
 
+/* 6 个 bank 合计字节数：12+12+8+24+29+11 = 96 = V1_BANK(0x00..0x5F) 全长。
+ * 注意：CMT2300A 寄存器区不支持地址自增，必须逐寄存器带地址写。 */
+#define CMT_BANK_SET_TOTAL         96u
+
 /* 315M 与 433.x 全频点共享的 System Bank(0x0C..0x17) */
 #define CMT_SYS_BANK_SHARED { \
     0xAE,0xE0,0x35,0x00,0x00,0xF4,0x10,0xE2,0x42,0x20,0x00,0x81}

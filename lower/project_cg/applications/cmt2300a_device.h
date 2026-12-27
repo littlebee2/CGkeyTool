@@ -762,6 +762,9 @@ struct cmt2300a_dev {
     /* 芯片是否已初始化（软复位+寄存器配置+进RX） */
     rt_bool_t          chip_ready;
 
+    /* DOUT 边沿采集是否开启（扫频时关，判调制时开） */
+    rt_bool_t          dout_cap_on;
+
     /* 解码参数：配置线程写、解码线程读，双缓冲 + seqlock 保护 */
     volatile rt_uint32_t   dec_seq;              /* 偶=稳定 奇=写入中 */
     struct cmt_decode_param dec_param[2];
@@ -785,6 +788,23 @@ void cmt2300a_get_decode_param(rt_uint8_t ch, struct cmt_decode_param *out);
 /* 寄存器直接读写（内部加总线锁，线程安全） */
 rt_err_t cmt2300a_read_reg(rt_uint8_t ch, rt_uint8_t addr, rt_uint8_t *val);
 rt_err_t cmt2300a_write_reg(rt_uint8_t ch, rt_uint8_t addr, rt_uint8_t val);
+
+/* ============================================================
+ * DOUT 边沿捕获按需开关
+ * 扫频阶段只需要 RSSI，不需要码流；而噪声在 DOUT 上产生的虚假边沿
+ * 会污染码流统计（甚至伪造出"稳定码流"假阳性）。因此把捕获做成可开关：
+ *   - 扫频/找峰阶段：关闭，只采 RSSI；
+ *   - 命中候选后    ：打开，采集码流做调制判别。
+ * 关闭时只停 EXTI 采集，DOUT 引脚的电平输出不受影响（逻辑分析仪仍可见波形）。
+ * ============================================================ */
+void cmt2300a_dout_capture_enable(rt_uint8_t ch, rt_bool_t on);
+rt_bool_t cmt2300a_dout_capture_is_on(rt_uint8_t ch);
+
+/* 批量写连续寄存器：在一次 mutex 内逐寄存器写 addr..addr+len-1。
+ * 注意 CMT2300A 寄存器区不支持地址自增，内部按单寄存器时序逐字节带地址写；
+ * 不切 STBY/RX，由调用方决定。 */
+rt_err_t cmt2300a_write_burst(rt_uint8_t ch, rt_uint8_t addr,
+                              const rt_uint8_t *buf, rt_uint32_t len);
 
 /* 总入口：注册设备 + 建线程（INIT_APP_EXPORT 自动调用） */
 int cmt2300a_device_init(void);

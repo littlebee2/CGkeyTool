@@ -256,7 +256,9 @@ static rt_uint8_t cmt_recv_byte(const struct cmt2300a_dev *d)
     return data;
 }
 
-/* 底层寄存器写：addr[6:0] + 数据（bit7=0 表示写） */
+/* 底层寄存器写：addr[6:0] + 数据（bit7=0 表示写）
+ * 按 CMT2300A AN142 / Datasheet §5.1：寄存器区每次 CSB 拉低只写 1 个寄存器，
+ * 不支持地址自增（只有 FIFO 访问才支持连续写）。因此每个字节都必须带自己的地址。 */
 static void cmt_bus_write_reg(const struct cmt2300a_dev *d, rt_uint8_t addr, rt_uint8_t val)
 {
     rt_pin_mode(CMT_SPI_SDA_PIN, PIN_MODE_OUTPUT);
@@ -283,6 +285,17 @@ static void cmt_bus_write_reg(const struct cmt2300a_dev *d, rt_uint8_t addr, rt_
     rt_pin_mode(CMT_SPI_SDA_PIN, PIN_MODE_INPUT);
     fcs_write(d, PIN_HIGH);
     cs_write(d, PIN_HIGH);
+}
+
+/* 批量写连续寄存器：在同一 mutex 内逐寄存器写 addr..addr+len-1。
+ * 仍省掉每次调用的 mutex 抢占，但每字节独立 CS 事务、带正确地址。 */
+static void cmt_bus_write_regs(const struct cmt2300a_dev *d, rt_uint8_t addr,
+                               const rt_uint8_t *buf, rt_uint32_t len)
+{
+    rt_uint32_t i;
+    for (i = 0u; i < len; i++) {
+        cmt_bus_write_reg(d, (rt_uint8_t)((addr + i) & 0x7Fu), buf[i]);
+    }
 }
 
 /* 底层寄存器读：addr|0x80 后切换 SDA 为输入读回 */
@@ -561,6 +574,8 @@ static void cmt_dout_isr(void *args)
 
 /* ============================================================
  * DOUT 引脚 + PIN 中断初始化（替代原 HAL EXTI 直配）
+ * 注意：默认只挂载中断、不使能采集（dout_cap_on = 0）。
+ * 由检测模块在需要判调制时按需开启，避免扫频全程灌入噪声边沿。
  * ============================================================ */
 static rt_err_t cap_gpio_exti_init(void)
 {
@@ -571,13 +586,14 @@ static rt_err_t cap_gpio_exti_init(void)
 
     for (i = 0u; i < CMT_CH_NUM; i++) {
         cmt_dev[i].dout_pin = dout_pins[i];
+        cmt_dev[i].dout_cap_on = RT_FALSE;
         rt_pin_mode(dout_pins[i], PIN_MODE_INPUT_PULLUP);
         if (rt_pin_attach_irq(dout_pins[i], PIN_IRQ_MODE_RISING_FALLING,
                               cmt_dout_isr, &cmt_dev[i]) != RT_EOK) {
             LOG_E("[CMT%d] attach irq failed on pin %d", i, (int)dout_pins[i]);
             return -RT_ERROR;
         }
-        rt_pin_irq_enable(dout_pins[i], PIN_IRQ_ENABLE);
+        /* 此处刻意不使能：采集开关交给 cmt2300a_dout_capture_enable() */
     }
 
     return RT_EOK;
@@ -654,6 +670,45 @@ rt_err_t cmt2300a_write_reg(rt_uint8_t ch, rt_uint8_t addr, rt_uint8_t val)
     rt_mutex_release(spi_mutex);
 
     return RT_EOK;
+}
+
+/* 批量写连续寄存器：一次加锁内逐寄存器写 addr..addr+len-1。
+ * 用于整组写 6 个 bank（0x00..0x5F 共 96 字节），
+ * 每字节独立 CS 事务带正确地址，省掉的是逐次调用的 mutex 抢占。 */
+rt_err_t cmt2300a_write_burst(rt_uint8_t ch, rt_uint8_t addr,
+                              const rt_uint8_t *buf, rt_uint32_t len)
+{
+    if (ch >= CMT_CH_NUM || spi_mutex == RT_NULL ||
+        buf == RT_NULL || len == 0u) {
+        return -RT_EINVAL;
+    }
+
+    rt_mutex_take(spi_mutex, RT_WAITING_FOREVER);
+    cmt_bus_write_regs(&cmt_dev[ch], addr, buf, len);
+    rt_mutex_release(spi_mutex);
+
+    return RT_EOK;
+}
+
+/* DOUT 边沿捕获开关：关闭只停 EXTI 采集，DOUT 引脚电平输出不受影响。
+ * 扫频阶段关闭可避免噪声边沿灌满 512 缓冲并伪造出"稳定码流"。 */
+void cmt2300a_dout_capture_enable(rt_uint8_t ch, rt_bool_t on)
+{
+    if (ch >= CMT_CH_NUM) return;
+    if (cmt_dev[ch].dout_cap_on == on) return;
+
+    rt_pin_irq_enable(cmt_dev[ch].dout_pin,
+                      on ? PIN_IRQ_ENABLE : PIN_IRQ_DISABLE);
+    cmt_dev[ch].dout_cap_on = on;
+    /* 切换时清空缓冲，避免关闭前残留的边沿污染下一次判定 */
+    cmt_dev[ch].wr = 0u;
+    cmt_dev[ch].rd = 0u;
+}
+
+rt_bool_t cmt2300a_dout_capture_is_on(rt_uint8_t ch)
+{
+    if (ch >= CMT_CH_NUM) return RT_FALSE;
+    return cmt_dev[ch].dout_cap_on;
 }
 
 /* ============================================================
