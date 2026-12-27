@@ -110,8 +110,26 @@ int  cmt_detect_get_ch_num(void);
  * profile < 0 默认用 profiles[0]；扫描进行中返回 -RT_EBUSY。 */
 int  cmt_detect_apply_band(int ch, int band_idx, int profile);
 
+/* 按指定频率(Hz)自动匹配最接近的 RFPDK 6-bank，再用 FH_CHANNEL 2.5kHz 步进微调
+ * 并驻留 RX（不扫描、不自动切走）。actual_hz 返回实际可合成频点，band_idx/chnl 可空。
+ * CMT2300A 的 FH_CHANNEL 只能从 bank 基准频点向上偏移 0..+40kHz，因此按最近误差选取。
+ * 扫描/波特率识别进行中返回 -RT_EBUSY；超出可配置范围返回 -RT_EINVAL。 */
+int  cmt_detect_apply_freq(int ch, rt_uint32_t freq_hz, int profile,
+                           rt_uint32_t *actual_hz, int *band_idx,
+                           rt_uint16_t *chnl);
+
+/* 最近一次 apply_freq/apply_band 实际写入的频点(Hz)与频段/细调序号，供上报使用 */
+rt_uint32_t cmt_detect_get_applied_freq(void);
+int         cmt_detect_get_applied_band(void);
+rt_uint16_t cmt_detect_get_applied_chnl(void);
+
 /* 当前是否正在扫描 */
 int  cmt_detect_busy(void);
+
+/* 底层频段配置 helper，仅供独立波特率识别模块 cmt_baud.c 复用：
+ * fast=0 完整写 6-bank + 设 FH_CHANNEL + GO_RX；fast=1 同 bank 内轻量切频。 */
+int  cmt_detect_tune_band(int ch, int band_idx, int profile,
+                          rt_uint16_t chnl, int fast);
 
 /* 读取当前频点瞬时 RSSI(dbm)，用于单频点探测 */
 int  cmt_detect_read_rssi(int ch, int *dbm);

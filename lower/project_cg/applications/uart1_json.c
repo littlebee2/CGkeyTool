@@ -26,6 +26,7 @@
 #include "app_si3933.h"
 #include "cmt_detect.h"
 #include "cmt_detect_banks.h"
+#include "cmt_baud.h"
 
 #define U1_DEV_NAME             "uart1"
 #define U1_LINE_MAX             2048
@@ -213,7 +214,10 @@ static void u1_handle_line(char *s)
     int id = -1;
     int profile;
     int ch, band, dbm, i, p, moff, ret, rounds;
-    int ms, thr, peak, avg, rmin, loop, target;
+    int ms, thr, peak, avg, rmin, loop, target, on, group_ms;
+    int freq_khz;
+    rt_uint32_t actual_hz;
+    rt_uint16_t chnl;
 
     stat_rx++;
     if (!u1_get_str(s, "cmd", cmd, sizeof cmd))
@@ -393,6 +397,41 @@ static void u1_handle_line(char *s)
         }
         uart1_json_reply(m);
     }
+    else if (!rt_strcmp(cmd, "cmt_freq"))
+    {
+        /* 按上位机配置频率(单位 kHz)自动匹配最接近 RFPDK bank + FH 微调并驻留 RX。
+         * ch=0..chnum-1, freq_khz=300000..950000, profile<0 默认 0。 */
+        ch = 0;
+        freq_khz = 0;
+        profile = -1;
+        actual_hz = 0u;
+        chnl = 0u;
+        band = -1;
+        u1_get_int(s, "ch", &ch);
+        u1_get_int(s, "freq_khz", &freq_khz);
+        u1_get_int(s, "profile", &profile);
+        ret = cmt_detect_apply_freq(ch, (rt_uint32_t)freq_khz * 1000u,
+                                    profile, &actual_hz, &band, &chnl);
+        if (ret == -RT_EBUSY)
+            rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"busy\",\"id\":%d}", id);
+        else if (ret != RT_EOK)
+            rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"arg\",\"id\":%d}", id);
+        else
+        {
+            const struct cmt_band_cfg *pb = cmt_detect_get_band(band);
+            int pi = profile < 0 ? 0 : profile;
+            const char *mn = (pb && pi < (int)CMT_DETECT_MAX_PROFILES && pb->profiles[pi])
+                             ? pb->profiles[pi]->mod_name : "";
+            rt_snprintf(m, sizeof m,
+                "{\"ok\":true,\"id\":%d,\"ch\":%d,\"band\":%d,\"chnl\":%u,"
+                "\"name\":\"%s\",\"mod\":\"%s\",\"freq_khz\":%u,"
+                "\"req_khz\":%d,\"diff_khz\":%d}",
+                id, ch, band, (unsigned)chnl, pb ? pb->name : "", mn,
+                (unsigned)(actual_hz / 1000u), freq_khz,
+                (int)(actual_hz / 1000u) - freq_khz);
+        }
+        uart1_json_reply(m);
+    }
     else if (!rt_strcmp(cmd, "cmt_bands"))
     {
         int off = 0;
@@ -469,6 +508,41 @@ static void u1_handle_line(char *s)
         /* 停止持续轮询：扫描线程会在当前频段扫描结束后退出并上报 rf_done */
         cmt_detect_stop();
         rt_snprintf(m, sizeof m, "{\"ok\":true,\"id\":%d}", id);
+        uart1_json_reply(m);
+    }
+    else if (!rt_strcmp(cmd, "cmt_baud"))
+    {
+        /* 独立 Manchester 波特率识别（不合并进常见频率扫描）：
+         * on=1 启动（ch/band/thr/group_ms），on=0 停止，缺省只查询状态。 */
+        on = -1;
+        ch = 0;
+        band = -1;
+        thr = cmt_detect_get_threshold();
+        group_ms = cmt_detect_get_dwell();
+        u1_get_int(s, "on", &on);
+        u1_get_int(s, "ch", &ch);
+        u1_get_int(s, "band", &band);
+        u1_get_int(s, "thr", &thr);
+        u1_get_int(s, "group_ms", &group_ms);
+        if (on == 1) {
+            ret = cmt_baud_start(ch, band, thr, group_ms);
+            if (ret == -RT_EBUSY)
+                rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"busy\",\"id\":%d}", id);
+            else if (ret != RT_EOK)
+                rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"arg\",\"id\":%d}", id);
+            else
+                rt_snprintf(m, sizeof m,
+                    "{\"ok\":true,\"id\":%d,\"on\":1,\"ch\":%d,\"band\":%d,"
+                    "\"thr\":%d,\"group_ms\":%d}",
+                    id, ch, band, thr, group_ms);
+        } else if (on == 0) {
+            cmt_baud_stop();
+            rt_snprintf(m, sizeof m, "{\"ok\":true,\"id\":%d,\"on\":0}", id);
+        } else {
+            rt_snprintf(m, sizeof m,
+                "{\"ok\":true,\"id\":%d,\"on\":%d,\"baud\":%d}",
+                id, cmt_baud_is_on(), cmt_baud_get_last());
+        }
         uart1_json_reply(m);
     }
     else if (!rt_strcmp(cmd, "cmt_refine"))

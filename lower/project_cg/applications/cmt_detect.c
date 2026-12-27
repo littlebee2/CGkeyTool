@@ -25,6 +25,7 @@
 #include "cmt2300a_device.h"
 #include "cmt_detect.h"
 #include "cmt_detect_banks.h"
+#include "cmt_baud.h"
 #include "uart1_json.h"
 
 /* ============================================================
@@ -265,6 +266,10 @@ static volatile rt_bool_t g_report_none = RT_TRUE;
 static volatile rt_int32_t g_rssi_thr = DET_RSSI_THR_DEFAULT;
 static volatile rt_uint32_t g_dwell_ms = DET_DWELL_DEFAULT_MS;
 static volatile rt_int32_t g_target_groups = DET_TARGET_DEFAULT;
+/* 最近一次手动配置到通道的频点（供独立波特率识别上报使用） */
+static volatile rt_uint32_t g_applied_freq = 0u;
+static volatile rt_int32_t  g_applied_band = -1;
+static volatile rt_uint16_t g_applied_chnl = 0u;
 static rt_int32_t         g_ch = 0;
 static rt_int32_t         g_band_req = -1;
 static rt_int32_t         g_rounds = 1;
@@ -311,6 +316,8 @@ void cmt_on_edge(rt_uint8_t ch, rt_uint8_t rising, rt_uint32_t width_us,
 
     (void)param;
     if (ch >= CMT_CH_NUM) return;
+    /* 独立波特率识别的只读钩子：未开启时立即返回，不影响现有扫描 */
+    cmt_baud_on_edge(ch, width_us);
     w = g_det_wr[ch];
     n = (w + 1u) & DET_EDGE_MASK;
 
@@ -1134,7 +1141,7 @@ static void det_thread_entry(void *param)
 
 int cmt_detect_start(int ch, int band_idx, int rounds, int loop)
 {
-    if (!g_start_sem || g_busy) return -RT_EBUSY;
+    if (!g_start_sem || g_busy || cmt_baud_is_on()) return -RT_EBUSY;
     if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
     if (band_idx >= (int)CMT_DETECT_BAND_NUM) return -RT_EINVAL;
 
@@ -1157,7 +1164,7 @@ int cmt_detect_stop(void)
 
 int cmt_detect_refine(int ch, int band_idx, int profile)
 {
-    if (!g_start_sem || g_busy) return -RT_EBUSY;
+    if (!g_start_sem || g_busy || cmt_baud_is_on()) return -RT_EBUSY;
     if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
     if (band_idx < 0 || band_idx >= (int)CMT_DETECT_BAND_NUM) return -RT_EINVAL;
     if (g_bands[band_idx].profile_num == 0u || !g_bands[band_idx].profiles[0])
@@ -1187,10 +1194,11 @@ int cmt_detect_apply_band(int ch, int band_idx, int profile)
 {
     const struct cmt_band_cfg *b;
     const struct cmt_bank_set *bs;
+    rt_err_t ret;
 
     if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
     if (band_idx < 0 || band_idx >= (int)CMT_DETECT_BAND_NUM) return -RT_EINVAL;
-    if (g_busy) return -RT_EBUSY;
+    if (g_busy || cmt_baud_is_on()) return -RT_EBUSY;
     b = &g_bands[band_idx];
     if (b->profile_num == 0u || !b->profiles[0]) return -RT_EINVAL;
     if (profile < 0) profile = 0;
@@ -1199,7 +1207,103 @@ int cmt_detect_apply_band(int ch, int band_idx, int profile)
     if (!bs) return -RT_EINVAL;
 
     cmt2300a_dout_capture_enable((rt_uint8_t)ch, RT_FALSE);
-    return det_apply_bank(ch, bs, DET_FINE_OFS, 0u);
+    ret = det_apply_bank(ch, bs, DET_FINE_OFS, 0u);
+    if (ret == RT_EOK) {
+        g_applied_freq = b->base_hz;
+        g_applied_band = band_idx;
+        g_applied_chnl = 0u;
+    }
+    return ret;
+}
+
+/* 按指定频率自动匹配最接近的 RFPDK bank + FH_CHANNEL 微调并驻留 RX。
+ * 注意：CMT2300A 的 FREQ_CHNL 只能在 bank 基准频点之上正向步进 2.5kHz（0..16），
+ * 因此遍历全部已填 bank 的可达频点，取与目标频率误差最小的一组。 */
+int cmt_detect_apply_freq(int ch, rt_uint32_t freq_hz, int profile,
+                          rt_uint32_t *actual_hz, int *band_idx,
+                          rt_uint16_t *chnl)
+{
+    const rt_uint32_t step = CMT_FREQ_STEP_HZ * DET_FINE_OFS;
+    rt_int32_t best_err = -1;
+    rt_int32_t best_band = -1;
+    rt_uint16_t best_chnl = 0u;
+    rt_uint32_t best_freq = 0u;
+    rt_int32_t i, p;
+    rt_err_t ret;
+
+    if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
+    if (freq_hz < 300000000u || freq_hz > 950000000u) return -RT_EINVAL;
+    if (g_busy || cmt_baud_is_on()) return -RT_EBUSY;
+
+    for (i = 0; i < (int)CMT_DETECT_BAND_NUM; i++) {
+        const struct cmt_band_cfg *b = &g_bands[i];
+        rt_uint32_t c;
+        if (b->profile_num == 0u || !b->profiles[0]) continue;
+        for (c = 0u; c <= 16u; c++) {
+            rt_uint32_t f = b->base_hz + c * step;
+            rt_int32_t err = (f >= freq_hz) ? (rt_int32_t)(f - freq_hz)
+                                            : (rt_int32_t)(freq_hz - f);
+            if (best_err < 0 || err < best_err) {
+                best_err = err;
+                best_band = i;
+                best_chnl = (rt_uint16_t)c;
+                best_freq = f;
+            }
+        }
+    }
+    if (best_band < 0 || best_err > 25000) return -RT_EINVAL;
+
+    p = (profile < 0) ? 0 : profile;
+    {
+        const struct cmt_band_cfg *b = &g_bands[best_band];
+        if (p >= (int)b->profile_num || !b->profiles[p]) return -RT_EINVAL;
+        cmt2300a_dout_capture_enable((rt_uint8_t)ch, RT_FALSE);
+        ret = det_apply_bank(ch, b->profiles[p], DET_FINE_OFS, best_chnl);
+    }
+    if (ret != RT_EOK) return ret;
+
+    g_applied_freq = best_freq;
+    g_applied_band = best_band;
+    g_applied_chnl = best_chnl;
+    if (actual_hz) *actual_hz = best_freq;
+    if (band_idx)  *band_idx  = best_band;
+    if (chnl)      *chnl      = best_chnl;
+    return RT_EOK;
+}
+
+rt_uint32_t cmt_detect_get_applied_freq(void)
+{
+    return g_applied_freq;
+}
+
+int cmt_detect_get_applied_band(void)
+{
+    return (int)g_applied_band;
+}
+
+rt_uint16_t cmt_detect_get_applied_chnl(void)
+{
+    return g_applied_chnl;
+}
+
+/* 供独立波特率识别模块复用的底层频段配置 helper（不参与现有扫描流程）：
+ * fast=0 走完整 6-bank 写；fast=1 表示同一 bank 内只改 FH_CHANNEL。 */
+int cmt_detect_tune_band(int ch, int band_idx, int profile,
+                         rt_uint16_t chnl, int fast)
+{
+    const struct cmt_band_cfg *b;
+    const struct cmt_bank_set *bs;
+
+    if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
+    if (band_idx < 0 || band_idx >= (int)CMT_DETECT_BAND_NUM) return -RT_EINVAL;
+    b = &g_bands[band_idx];
+    if (b->profile_num == 0u || !b->profiles[0]) return -RT_EINVAL;
+    if (profile < 0 || profile >= (int)b->profile_num) return -RT_EINVAL;
+    bs = b->profiles[profile];
+    if (!bs) return -RT_EINVAL;
+
+    if (fast) det_tune_freq(ch, DET_FINE_OFS, chnl);
+    return det_apply_bank(ch, bs, DET_FINE_OFS, chnl);
 }
 
 int cmt_detect_read_rssi(int ch, int *dbm)
