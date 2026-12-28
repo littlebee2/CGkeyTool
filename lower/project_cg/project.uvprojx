@@ -424,6 +424,11 @@
               <FileType>1</FileType>
               <FilePath>applications\cmt_baud.c</FilePath>
             </File>
+            <File>
+              <FileName>cmt_fastscan.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\cmt_fastscan.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

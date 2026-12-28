@@ -20,6 +20,7 @@
 #include "cmt2300a_device.h"
 #include "cmt_detect.h"
 #include "cmt_baud.h"
+#include "cmt_fastscan.h"
 #include "uart1_json.h"
 
 /* 与常见频率细变频锁定保持同一组频点 */
@@ -508,7 +509,7 @@ static void baud_thread_entry(void *parameter)
 int cmt_baud_start(int ch, int band, int thr, int group_ms)
 {
     if (!g_start_sem) return -RT_ERROR;
-    if (g_on || cmt_detect_busy()) return -RT_EBUSY;
+    if (g_on || cmt_detect_busy() || cmt_fastscan_is_on()) return -RT_EBUSY;
     if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
     /* band: -1=自动 4 组常见频率, -2=当前通道驻留(不换频), >=0=指定频段 */
     if (band < -2 || band >= (int)CMT_DETECT_BAND_NUM) return -RT_EINVAL;

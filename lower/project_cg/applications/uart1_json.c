@@ -27,6 +27,7 @@
 #include "cmt_detect.h"
 #include "cmt_detect_banks.h"
 #include "cmt_baud.h"
+#include "cmt_fastscan.h"
 
 #define U1_DEV_NAME             "uart1"
 #define U1_LINE_MAX             2048
@@ -215,7 +216,7 @@ static void u1_handle_line(char *s)
     int profile;
     int ch, band, dbm, i, p, moff, ret, rounds;
     int ms, thr, peak, avg, rmin, loop, target, on, group_ms;
-    int freq_khz;
+    int freq_khz, step_ms, chnl_max;
     rt_uint32_t actual_hz;
     rt_uint16_t chnl;
 
@@ -508,6 +509,40 @@ static void u1_handle_line(char *s)
         /* 停止持续轮询：扫描线程会在当前频段扫描结束后退出并上报 rf_done */
         cmt_detect_stop();
         rt_snprintf(m, sizeof m, "{\"ok\":true,\"id\":%d}", id);
+        uart1_json_reply(m);
+    }
+    else if (!rt_strcmp(cmd, "cmt_fastscan"))
+    {
+        /* 快速全频段扫频：on=1 启动（ch/thr/step_ms/chnl_max），
+         * on=0 停止，缺省只查询状态。事件经 ev=fs_start/fs_band/fs_hit/fs_done 上报。 */
+        on = -1;
+        ch = 0;
+        thr = -60;
+        step_ms = 6;
+        chnl_max = 16;
+        u1_get_int(s, "on", &on);
+        u1_get_int(s, "ch", &ch);
+        u1_get_int(s, "thr", &thr);
+        u1_get_int(s, "step_ms", &step_ms);
+        u1_get_int(s, "chnl_max", &chnl_max);
+        if (on == 1) {
+            ret = cmt_fastscan_start(ch, thr, step_ms, chnl_max);
+            if (ret == -RT_EBUSY)
+                rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"busy\",\"id\":%d}", id);
+            else if (ret != RT_EOK)
+                rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"arg\",\"id\":%d}", id);
+            else
+                rt_snprintf(m, sizeof m,
+                    "{\"ok\":true,\"id\":%d,\"on\":1,\"ch\":%d,\"thr\":%d,"
+                    "\"step_ms\":%d,\"chnl_max\":%d}",
+                    id, ch, thr, step_ms, chnl_max);
+        } else if (on == 0) {
+            cmt_fastscan_stop();
+            rt_snprintf(m, sizeof m, "{\"ok\":true,\"id\":%d,\"on\":0}", id);
+        } else {
+            rt_snprintf(m, sizeof m, "{\"ok\":true,\"id\":%d,\"on\":%d}",
+                        id, cmt_fastscan_is_on());
+        }
         uart1_json_reply(m);
     }
     else if (!rt_strcmp(cmd, "cmt_baud"))

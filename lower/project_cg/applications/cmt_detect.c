@@ -26,6 +26,7 @@
 #include "cmt_detect.h"
 #include "cmt_detect_banks.h"
 #include "cmt_baud.h"
+#include "cmt_fastscan.h"
 #include "uart1_json.h"
 
 /* ============================================================
@@ -1141,7 +1142,7 @@ static void det_thread_entry(void *param)
 
 int cmt_detect_start(int ch, int band_idx, int rounds, int loop)
 {
-    if (!g_start_sem || g_busy || cmt_baud_is_on()) return -RT_EBUSY;
+    if (!g_start_sem || g_busy || cmt_baud_is_on() || cmt_fastscan_is_on()) return -RT_EBUSY;
     if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
     if (band_idx >= (int)CMT_DETECT_BAND_NUM) return -RT_EINVAL;
 
@@ -1164,7 +1165,7 @@ int cmt_detect_stop(void)
 
 int cmt_detect_refine(int ch, int band_idx, int profile)
 {
-    if (!g_start_sem || g_busy || cmt_baud_is_on()) return -RT_EBUSY;
+    if (!g_start_sem || g_busy || cmt_baud_is_on() || cmt_fastscan_is_on()) return -RT_EBUSY;
     if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
     if (band_idx < 0 || band_idx >= (int)CMT_DETECT_BAND_NUM) return -RT_EINVAL;
     if (g_bands[band_idx].profile_num == 0u || !g_bands[band_idx].profiles[0])
@@ -1198,7 +1199,7 @@ int cmt_detect_apply_band(int ch, int band_idx, int profile)
 
     if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
     if (band_idx < 0 || band_idx >= (int)CMT_DETECT_BAND_NUM) return -RT_EINVAL;
-    if (g_busy || cmt_baud_is_on()) return -RT_EBUSY;
+    if (g_busy || cmt_baud_is_on() || cmt_fastscan_is_on()) return -RT_EBUSY;
     b = &g_bands[band_idx];
     if (b->profile_num == 0u || !b->profiles[0]) return -RT_EINVAL;
     if (profile < 0) profile = 0;
@@ -1233,7 +1234,7 @@ int cmt_detect_apply_freq(int ch, rt_uint32_t freq_hz, int profile,
 
     if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
     if (freq_hz < 300000000u || freq_hz > 950000000u) return -RT_EINVAL;
-    if (g_busy || cmt_baud_is_on()) return -RT_EBUSY;
+    if (g_busy || cmt_baud_is_on() || cmt_fastscan_is_on()) return -RT_EBUSY;
 
     for (i = 0; i < (int)CMT_DETECT_BAND_NUM; i++) {
         const struct cmt_band_cfg *b = &g_bands[i];
