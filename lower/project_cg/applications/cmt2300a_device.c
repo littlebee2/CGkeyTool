@@ -690,6 +690,12 @@ rt_err_t cmt2300a_write_burst(rt_uint8_t ch, rt_uint8_t addr,
     return RT_EOK;
 }
 
+/* 解码线程与采集开关共用的边沿基准：每次重新开采集时置 first_edge，
+ * 让第一个边沿只做时间基准、不产出跨越关闭窗口的伪脉宽，避免污染 edges。 */
+static rt_uint32_t g_last_ts[CMT_CH_NUM] = {0};
+static rt_uint8_t  g_last_lv[CMT_CH_NUM] = {0};
+static rt_bool_t   g_dout_first_edge[CMT_CH_NUM] = {RT_TRUE, RT_TRUE, RT_TRUE};
+
 /* DOUT 边沿捕获开关：关闭只停 EXTI 采集，DOUT 引脚电平输出不受影响。
  * 扫频阶段关闭可避免噪声边沿灌满 512 缓冲并伪造出"稳定码流"。 */
 void cmt2300a_dout_capture_enable(rt_uint8_t ch, rt_bool_t on)
@@ -700,9 +706,10 @@ void cmt2300a_dout_capture_enable(rt_uint8_t ch, rt_bool_t on)
     rt_pin_irq_enable(cmt_dev[ch].dout_pin,
                       on ? PIN_IRQ_ENABLE : PIN_IRQ_DISABLE);
     cmt_dev[ch].dout_cap_on = on;
-    /* 切换时清空缓冲，避免关闭前残留的边沿污染下一次判定 */
+    /* 切换时清空缓冲并复位边沿基准，避免关闭前残留或跨窗伪脉宽污染下一次判定 */
     cmt_dev[ch].wr = 0u;
     cmt_dev[ch].rd = 0u;
+    if (on) g_dout_first_edge[ch] = RT_TRUE;
 }
 
 rt_bool_t cmt2300a_dout_capture_is_on(rt_uint8_t ch)
@@ -839,8 +846,6 @@ static void decode_thread_entry(void *parameter)
     edge_t  buf[64];
     rt_size_t n;
     struct cmt_decode_param param[CMT_CH_NUM];
-    static rt_uint32_t last_ts[CMT_CH_NUM] = {0};
-    static rt_uint8_t  last_lv[CMT_CH_NUM] = {0};
     const rt_uint32_t cyc_per_us = SystemCoreClock / 1000000u;
 
     while (1) {
@@ -851,14 +856,24 @@ static void decode_thread_entry(void *parameter)
             n = rt_device_read(&cmt_dev[ch].parent, 0, buf, 64u);
             for (rt_size_t i = 0u; i < n; i++) {
                 edge_t *e = &buf[i];
-                rt_uint32_t width_us = (e->ts - last_ts[ch]) / cyc_per_us;
-                rt_uint8_t  rising = (e->level == 1u && last_lv[ch] == 0u);
+                rt_uint32_t width_us;
+                rt_uint8_t rising;
+
+                if (g_dout_first_edge[ch]) {
+                    /* 重开采集后的首个边沿只做时间/电平基准，丢弃跨窗伪脉宽 */
+                    g_last_ts[ch] = e->ts;
+                    g_last_lv[ch] = e->level;
+                    g_dout_first_edge[ch] = RT_FALSE;
+                    continue;
+                }
+                width_us = (e->ts - g_last_ts[ch]) / cyc_per_us;
+                rising = (e->level == 1u && g_last_lv[ch] == 0u);
 
                 /* 参数随边沿一起交给用户：波特率换算 bit、帧头做同步 */
                 cmt_on_edge(ch, rising, width_us, &param[ch]);
 
-                last_ts[ch] = e->ts;
-                last_lv[ch] = e->level;
+                g_last_ts[ch] = e->ts;
+                g_last_lv[ch] = e->level;
             }
         }
         rt_thread_mdelay(1u);
