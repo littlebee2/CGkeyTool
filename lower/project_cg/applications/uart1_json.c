@@ -129,6 +129,30 @@ static int u1_get_int(const char *s, const char *key, int *val)
     return 1;
 }
 
+/* 解析 "mod" 字段：OOK/ASK -> 1(CMT_MOD_OOK)，FSK -> 2(CMT_MOD_FSK)，缺省 0。
+ * 同时兼容数值 1/2。无该字段时返回 0 表示沿用 profile 原样。 */
+static int u1_get_mod(const char *s)
+{
+    char buf[16];
+    int v = 0;
+
+    if (u1_get_str(s, "mod", buf, sizeof buf))
+    {
+        if (!rt_strcmp(buf, "OOK") || !rt_strcmp(buf, "ASK") ||
+            !rt_strcmp(buf, "ook") || !rt_strcmp(buf, "ask")) return 1;
+        if (!rt_strcmp(buf, "FSK") || !rt_strcmp(buf, "fsk")) return 2;
+    }
+    if (u1_get_int(s, "mod", &v) && (v == 1 || v == 2)) return v;
+    return 0;
+}
+
+static const char *u1_mod_name(int mod)
+{
+    if (mod == 1) return "ASK";
+    if (mod == 2) return "FSK";
+    return "";
+}
+
 /* ------------------------------------------------------------------ */
 /* 4) 统一发送出口（唯一调用 rt_device_write 的地方）                    */
 /* ------------------------------------------------------------------ */
@@ -217,6 +241,7 @@ static void u1_handle_line(char *s)
     int ch, band, dbm, i, p, moff, ret, rounds;
     int ms, thr, peak, avg, rmin, loop, target, on, group_ms;
     int freq_khz, step_ms, chnl_max;
+    int mod, actual_mod, synth;
     rt_uint32_t actual_hz;
     rt_uint16_t chnl;
 
@@ -373,14 +398,20 @@ static void u1_handle_line(char *s)
     }
     else if (!rt_strcmp(cmd, "cmt_apply"))
     {
-        /* 选中命中频段 -> 配置到指定通道（ch=0..chnum-1, band=频段idx, profile=解调配置idx） */
+        /* 选中命中频段 -> 配置到指定通道（ch, band=频段idx, profile=解调配置idx,
+         * mod 可选 "OOK"/"ASK"/"FSK" 或 1/2：指定调制时优先选该频段同调制 bank，
+         * 否则用目标频点 + 最接近同调制 bank 合成，让任意频点都能二选一） */
         ch = 0;
         band = 0;
         profile = -1;
+        actual_mod = 0;
+        synth = 0;
         u1_get_int(s, "ch", &ch);
         u1_get_int(s, "band", &band);
         u1_get_int(s, "profile", &profile);
-        ret = cmt_detect_apply_band(ch, band, profile);
+        mod = u1_get_mod(s);
+        ret = cmt_detect_apply_band(ch, band, profile, mod,
+                                    &actual_mod, &synth);
         if (ret == -RT_EBUSY)
             rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"busy\",\"id\":%d}", id);
         else if (ret != RT_EOK)
@@ -388,31 +419,34 @@ static void u1_handle_line(char *s)
         else
         {
             const struct cmt_band_cfg *pb = cmt_detect_get_band(band);
-            int pi = profile < 0 ? 0 : profile;
-            const char *mn = (pb && pi < (int)CMT_DETECT_MAX_PROFILES && pb->profiles[pi])
-                             ? pb->profiles[pi]->mod_name : "";
+            const char *mn = u1_mod_name(actual_mod);
             rt_snprintf(m, sizeof m,
-                "{\"ok\":true,\"id\":%d,\"ch\":%d,\"band\":%d,\"profile\":%d,"
-                "\"name\":\"%s\",\"mod\":\"%s\"}",
-                id, ch, band, pi, pb ? pb->name : "", mn);
+                "{\"ok\":true,\"id\":%d,\"ch\":%d,\"band\":%d,"
+                "\"name\":\"%s\",\"mod\":\"%s\",\"synth\":%d}",
+                id, ch, band, pb ? pb->name : "", mn, synth);
         }
         uart1_json_reply(m);
     }
     else if (!rt_strcmp(cmd, "cmt_freq"))
     {
         /* 按上位机配置频率(单位 kHz)自动匹配最接近 RFPDK bank + FH 微调并驻留 RX。
-         * ch=0..chnum-1, freq_khz=300000..950000, profile<0 默认 0。 */
+         * ch=0..chnum-1, freq_khz=300000..950000, profile<0 默认 0,
+         * mod 可选 "OOK"/"ASK"/"FSK" 或 1/2：指定后按调制选/合成 bank。 */
         ch = 0;
         freq_khz = 0;
         profile = -1;
         actual_hz = 0u;
         chnl = 0u;
         band = -1;
+        actual_mod = 0;
+        synth = 0;
         u1_get_int(s, "ch", &ch);
         u1_get_int(s, "freq_khz", &freq_khz);
         u1_get_int(s, "profile", &profile);
+        mod = u1_get_mod(s);
         ret = cmt_detect_apply_freq(ch, (rt_uint32_t)freq_khz * 1000u,
-                                    profile, &actual_hz, &band, &chnl);
+                                    profile, mod, &actual_hz, &band, &chnl,
+                                    &actual_mod, &synth);
         if (ret == -RT_EBUSY)
             rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"busy\",\"id\":%d}", id);
         else if (ret != RT_EOK)
@@ -420,14 +454,12 @@ static void u1_handle_line(char *s)
         else
         {
             const struct cmt_band_cfg *pb = cmt_detect_get_band(band);
-            int pi = profile < 0 ? 0 : profile;
-            const char *mn = (pb && pi < (int)CMT_DETECT_MAX_PROFILES && pb->profiles[pi])
-                             ? pb->profiles[pi]->mod_name : "";
+            const char *mn = u1_mod_name(actual_mod);
             rt_snprintf(m, sizeof m,
                 "{\"ok\":true,\"id\":%d,\"ch\":%d,\"band\":%d,\"chnl\":%u,"
-                "\"name\":\"%s\",\"mod\":\"%s\",\"freq_khz\":%u,"
+                "\"name\":\"%s\",\"mod\":\"%s\",\"synth\":%d,\"freq_khz\":%u,"
                 "\"req_khz\":%d,\"diff_khz\":%d}",
-                id, ch, band, (unsigned)chnl, pb ? pb->name : "", mn,
+                id, ch, band, (unsigned)chnl, pb ? pb->name : "", mn, synth,
                 (unsigned)(actual_hz / 1000u), freq_khz,
                 (int)(actual_hz / 1000u) - freq_khz);
         }

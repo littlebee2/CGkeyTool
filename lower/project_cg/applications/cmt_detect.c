@@ -1191,10 +1191,73 @@ int cmt_detect_get_ch_num(void)
     return (int)CMT_CH_NUM;
 }
 
-int cmt_detect_apply_band(int ch, int band_idx, int profile)
+/* 按调制选择 bank：
+ * mod<=0 时按 profile 索引原样返回（默认 0）；
+ * mod>0 (1=OOK/ASK,2=FSK) 时优先在该 band 的 profiles 中找同调制的一套；
+ * 若该 band 没有对应调制，则把目标 band 的 Frequency Bank 与全表中同调制、
+ * 频点最接近的 bank 的其余 5 个 bank 拼成一份合成 bank（同频点 ASK/FSK 的
+ * Frequency Bank 相同，仅 CMT/DataRate/Tx 不同），保证任意频点都能二选一。
+ * 结果指针返回；合成结果写入 *synth_bank，*synth=1 表示合成。 */
+static const struct cmt_bank_set *det_pick_bank(int band_idx, int profile, int mod,
+                                                struct cmt_bank_set *synth_bank,
+                                                int *actual_mod, int *synth)
+{
+    const struct cmt_band_cfg *b = &g_bands[band_idx];
+    const struct cmt_bank_set *bs = RT_NULL;
+    int p;
+
+    if (synth) *synth = 0;
+    if (mod <= 0) {
+        p = (profile < 0) ? 0 : profile;
+        if (p >= (int)b->profile_num || !b->profiles[p]) return RT_NULL;
+        bs = b->profiles[p];
+        if (actual_mod) *actual_mod = (int)bs->mod;
+        return bs;
+    }
+    for (p = 0; p < (int)b->profile_num; p++) {
+        if (b->profiles[p] && b->profiles[p]->mod == (rt_uint8_t)mod) {
+            if (actual_mod) *actual_mod = mod;
+            return b->profiles[p];
+        }
+    }
+    /* 该频段无对应调制：找全表同调制、频点最接近的 bank 作调制参数模板 */
+    {
+        const struct cmt_bank_set *ref = RT_NULL;
+        rt_int32_t best_err = -1;
+        int i, j;
+        for (i = 0; i < (int)CMT_DETECT_BAND_NUM; i++) {
+            const struct cmt_band_cfg *rb = &g_bands[i];
+            for (j = 0; j < (int)rb->profile_num; j++) {
+                const struct cmt_bank_set *rbs = rb->profiles[j];
+                rt_int32_t err;
+                if (!rbs || rbs->mod != (rt_uint8_t)mod) continue;
+                err = (rb->base_hz >= b->base_hz)
+                      ? (rt_int32_t)(rb->base_hz - b->base_hz)
+                      : (rt_int32_t)(b->base_hz - rb->base_hz);
+                if (best_err < 0 || err < best_err) {
+                    best_err = err;
+                    ref = rbs;
+                }
+            }
+        }
+        if (!ref || !b->profiles[0]) return RT_NULL;
+        rt_memcpy(synth_bank, ref, sizeof *synth_bank);
+        rt_memcpy(synth_bank->freq, b->profiles[0]->freq,
+                  sizeof synth_bank->freq);
+        synth_bank->mod = (rt_uint8_t)mod;
+        synth_bank->mod_name = (mod == 1) ? "ASK" : "FSK";
+        if (actual_mod) *actual_mod = mod;
+        if (synth) *synth = 1;
+        return synth_bank;
+    }
+}
+
+int cmt_detect_apply_band(int ch, int band_idx, int profile, int mod,
+                          int *actual_mod, int *synth)
 {
     const struct cmt_band_cfg *b;
     const struct cmt_bank_set *bs;
+    struct cmt_bank_set synth_bank;
     rt_err_t ret;
 
     if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
@@ -1202,9 +1265,8 @@ int cmt_detect_apply_band(int ch, int band_idx, int profile)
     if (g_busy || cmt_baud_is_on() || cmt_fastscan_is_on()) return -RT_EBUSY;
     b = &g_bands[band_idx];
     if (b->profile_num == 0u || !b->profiles[0]) return -RT_EINVAL;
-    if (profile < 0) profile = 0;
-    if (profile >= (int)b->profile_num) return -RT_EINVAL;
-    bs = b->profiles[profile];
+    bs = det_pick_bank(band_idx, profile, mod, &synth_bank,
+                       actual_mod, synth);
     if (!bs) return -RT_EINVAL;
 
     cmt2300a_dout_capture_enable((rt_uint8_t)ch, RT_FALSE);
@@ -1220,23 +1282,22 @@ int cmt_detect_apply_band(int ch, int band_idx, int profile)
 /* 按指定频率自动匹配最接近的 RFPDK bank + FH_CHANNEL 微调并驻留 RX。
  * 注意：CMT2300A 的 FREQ_CHNL 只能在 bank 基准频点之上正向步进 2.5kHz（0..16），
  * 因此遍历全部已填 bank 的可达频点，取与目标频率误差最小的一组。 */
-int cmt_detect_apply_freq(int ch, rt_uint32_t freq_hz, int profile,
+int cmt_detect_apply_freq(int ch, rt_uint32_t freq_hz, int profile, int mod,
                           rt_uint32_t *actual_hz, int *band_idx,
-                          rt_uint16_t *chnl)
+                          rt_uint16_t *chnl, int *actual_mod, int *synth)
 {
     const rt_uint32_t step = CMT_FREQ_STEP_HZ * DET_FINE_OFS;
     rt_int32_t best_err = -1;
     rt_int32_t best_band = -1;
     rt_uint16_t best_chnl = 0u;
     rt_uint32_t best_freq = 0u;
-    rt_int32_t i, p;
     rt_err_t ret;
 
     if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
     if (freq_hz < 300000000u || freq_hz > 950000000u) return -RT_EINVAL;
     if (g_busy || cmt_baud_is_on() || cmt_fastscan_is_on()) return -RT_EBUSY;
 
-    for (i = 0; i < (int)CMT_DETECT_BAND_NUM; i++) {
+    for (rt_int32_t i = 0; i < (int)CMT_DETECT_BAND_NUM; i++) {
         const struct cmt_band_cfg *b = &g_bands[i];
         rt_uint32_t c;
         if (b->profile_num == 0u || !b->profiles[0]) continue;
@@ -1254,12 +1315,13 @@ int cmt_detect_apply_freq(int ch, rt_uint32_t freq_hz, int profile,
     }
     if (best_band < 0 || best_err > 25000) return -RT_EINVAL;
 
-    p = (profile < 0) ? 0 : profile;
     {
-        const struct cmt_band_cfg *b = &g_bands[best_band];
-        if (p >= (int)b->profile_num || !b->profiles[p]) return -RT_EINVAL;
+        struct cmt_bank_set synth_bank;
+        const struct cmt_bank_set *bs = det_pick_bank(best_band, profile, mod,
+                                                      &synth_bank, actual_mod, synth);
+        if (!bs) return -RT_EINVAL;
         cmt2300a_dout_capture_enable((rt_uint8_t)ch, RT_FALSE);
-        ret = det_apply_bank(ch, b->profiles[p], DET_FINE_OFS, best_chnl);
+        ret = det_apply_bank(ch, bs, DET_FINE_OFS, best_chnl);
     }
     if (ret != RT_EOK) return ret;
 
@@ -1560,7 +1622,7 @@ static void cmt_apply(int argc, char **argv)
     if (argc > 1) ch = atoi(argv[1]);
     if (argc > 2) band = atoi(argv[2]);
     if (argc > 3) profile = atoi(argv[3]);
-    ret = cmt_detect_apply_band(ch, band, profile);
+    ret = cmt_detect_apply_band(ch, band, profile, 0, RT_NULL, RT_NULL);
     if (ret == RT_EOK) {
         const struct cmt_band_cfg *b = cmt_detect_get_band(band);
         rt_kprintf("cmt_apply: ch=%d band=%d [%s] profile=%d ok\n",
