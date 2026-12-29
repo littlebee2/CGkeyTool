@@ -1313,6 +1313,27 @@ int cmt_detect_read_rssi(int ch, int *dbm)
     return det_read_rssi(ch, dbm);
 }
 
+int cmt_detect_edge_reset(int ch)
+{
+    if (ch < 0 || ch >= (int)CMT_CH_NUM) return -RT_EINVAL;
+    det_edge_clear(ch);
+    return RT_EOK;
+}
+
+int cmt_detect_edge_drain(int ch, rt_uint32_t *widths, rt_uint8_t *levels, int max)
+{
+    rt_int32_t n = 0;
+    if (ch < 0 || ch >= (int)CMT_CH_NUM || !widths || max <= 0) return -RT_EINVAL;
+    while (det_edge_count(ch) > 0u && n < max) {
+        struct det_edge *e = &g_det_edges[ch][g_det_rd[ch]];
+        widths[n] = e->width_us;
+        if (levels) levels[n] = e->rising;
+        g_det_rd[ch] = (rt_uint16_t)((g_det_rd[ch] + 1u) & DET_EDGE_MASK);
+        n++;
+    }
+    return n;
+}
+
 int cmt_detect_probe_rssi(int ch, rt_uint32_t ms, int *peak, int *avg, int *min)
 {
     rt_uint32_t t, n = 0u;

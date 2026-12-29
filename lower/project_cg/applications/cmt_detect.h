@@ -134,6 +134,12 @@ int  cmt_detect_tune_band(int ch, int band_idx, int profile,
 /* 读取当前频点瞬时 RSSI(dbm)，用于单频点探测 */
 int  cmt_detect_read_rssi(int ch, int *dbm);
 
+/* 底层 DOUT 边沿缓冲 helper，供 cmt_fastscan 双 bank 试解调 + 波形上报复用：
+ * edge_reset 清空某通道边沿缓冲；edge_drain 取出时序脉宽(us)与边沿后电平(0/1)，
+ * 返回取出条数，max 为两个数组容量。波形即「交替电平 + 各段脉宽」。 */
+int  cmt_detect_edge_reset(int ch);
+int  cmt_detect_edge_drain(int ch, rt_uint32_t *widths, rt_uint8_t *levels, int max);
+
 /* 连续采样 ms 毫秒 RSSI，返回峰值/均值/谷值，用于实板确认底噪、选门限 */
 int  cmt_detect_probe_rssi(int ch, rt_uint32_t ms, int *peak, int *avg, int *min);
 
