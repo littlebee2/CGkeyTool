@@ -6,8 +6,9 @@
  *
  * 遍历频段表全部已填 RFPDK bank 的频段，每频段按 2.5kHz/步短驻留快采 RSSI，
  * 不开 DOUT、不做码流/试解调，纯找载波，数秒内扫完全频段。
- * 命中频段的峰值点上再额外驻留 FS_OOK_MS 只采 RSSI 序列，套用与
- * det_analyze_rssi 相同的双峰/起伏判据判 OOK（RSSI 双峰或 span>=8dB → OOK），
+ * 命中频段的峰值点上再额外驻留 FS_OOK_MS 只采 RSSI 序列（直接读 raw
+ * CUS_RSSI_DBM，保留 OOK「无载波」低档，不用 det_read_rssi 的 -120 下限过滤），
+ * 紧采提高采样率，套用放宽后的双峰/起伏判据判 OOK；优先在 ASK bank 上取证。
  * 不依赖 DOUT，因此只给出「是否 OOK / 置信度」，不判 FSK、不报码率。
  * 只使用 cmt_detect 暴露的底层 helper（tune_band / read_rssi / get_band），
  * 与 cmt_detect / cmt_baud 完全独立命令/线程/事件，三者互斥运行。
@@ -39,14 +40,27 @@
 #define FS_CHNL_MAX_DEF     16u
 #define FS_SETTLE_MS        2u      /* 换频后等 AGC/AFC 稳定 */
 #define FS_HIT_STREAK_MIN   2u      /* 连续超门限次数下限，滤单次噪声尖峰 */
-#define FS_OOK_MS           60u     /* 命中峰值点上纯 RSSI 判 OOK 的采样窗(ms) */
-#define FS_OOK_SAMPLES      200u    /* 采样上限，与 det_analyze_rssi 口径一致 */
+#define FS_OOK_MS           120u    /* 命中峰值点上纯 RSSI 判 OOK 的采样窗(ms)，加长覆盖 OOK 帧 */
+#define FS_OOK_SAMPLES      1200u   /* 采样上限；紧采不睡眠，120ms 内尽量多采 */
 #define FS_OOK_TRIM_PCT     10u     /* 掐头去尾 10% */
-#define FS_OOK_GAP_DBM      6u      /* 双峰最小间隙 dB */
-#define FS_OOK_SPAN_DBM     8u      /* 大起伏判 OOK 门限 dB */
-#define FS_OOK_CLUS_SPAN    8u      /* 双峰每簇内部最大波动 dB */
+#define FS_OOK_GAP_DBM      4u      /* 双峰最小间隙 dB（AGC 压缩下从 6 放宽到 4） */
+#define FS_OOK_SPAN_DBM     6u      /* 大起伏判 OOK 门限 dB（从 8 放宽到 6） */
+#define FS_OOK_CLUS_SPAN    10u     /* 双峰每簇内部最大波动 dB（从 8 放宽到 10） */
+#define FS_OOK_MIN_PCT      5u      /* 双峰每簇最小占比 %（从 10 放宽到 5，兼容极端占空比） */
+#define FS_OOK_RAW_MAX      148u    /* raw RSSI 上限 0x94 = +20dBm，超过视为无效读数 */
 #define FS_STACK            4096u
 #define FS_PRIO             17u
+
+/* 直接读 raw CUS_RSSI_DBM 寄存器，保留 -128..+20dBm 全范围。
+ * 不用 det_read_rssi 的 -120 下限过滤：OOK 发「0」时无载波，RSSI 常落在
+ * -128..-121，被过滤掉会让双峰只剩「有载波」一档，导致真 OOK 漏判。 */
+static rt_err_t fs_read_rssi_raw(rt_int32_t ch, rt_uint8_t *raw)
+{
+    if (ch < 0 || ch >= (int)CMT_CH_NUM || !raw) return -RT_EINVAL;
+    if (cmt2300a_read_reg((rt_uint8_t)ch, CMT2300_CUS_RSSI_DBM, raw) != RT_EOK)
+        return -RT_ERROR;
+    return (*raw <= FS_OOK_RAW_MAX) ? RT_EOK : -RT_ERROR;
+}
 
 static rt_sem_t           g_start_sem;
 static volatile rt_bool_t g_on = RT_FALSE;
@@ -79,16 +93,22 @@ static int fs_probe(rt_int32_t ch, rt_uint32_t ms, rt_uint32_t *streak_out)
     return peak;
 }
 
-/* 纯 RSSI 判 OOK：采样窗内只采 RSSI，不碰 DOUT；
+/* 纯 RSSI 判 OOK：采样窗内只采 raw RSSI，不碰 DOUT。
  * 返回 1=判为 OOK，0=证据不足。conf/gap/span/low 输出供上报。
- * 判据与 cmt_detect.c 的 det_analyze_rssi + det_classify 纯 RSSI 分支一致：
- *   RSSI 双峰(gap>=6、两簇各>=10%、簇内<=8) → OOK(conf 75~95)
- *   否则总起伏 span>=8dB → OOK(conf 55)
- * 恒包络(FSK/纯载波)不会误判成 OOK，但本函数不区分 FSK 与 CW。 */
+ * 针对「真 OOK 漏判」做了三点加强（仍纯 RSSI）：
+ *   1) 直接读 raw CUS_RSSI_DBM，保留 OOK「无载波」低档(-128..-121)，
+ *      不再被 det_read_rssi 的 -120 下限过滤掉；
+ *   2) 紧采不睡眠，采样率由 SPI 决定(~20-50us/点)，远高于 OOK 码元宽度，
+ *      避免 mdelay(1) 欠采样把「有/无」包络平均平；
+ *   3) 放宽双峰与起伏门限适配 AGC 压缩，并优先在 ASK bank 上取证。
+ * 判据：
+ *   双峰(gap>=4、两簇各>=5%、簇内<=10) → OOK(conf 65~95)
+ *   否则总起伏 span>=6dB               → OOK(conf 50)
+ * 恒包络(FSK/纯载波)仍不会误判成 OOK，但本函数不区分 FSK 与 CW。 */
 static int fs_ook_judge(rt_int32_t ch, rt_uint32_t ms,
                         int *conf_out, int *gap_out, int *span_out, int *low_out)
 {
-    rt_uint32_t rssi_u[FS_OOK_SAMPLES];
+    static rt_uint32_t rssi_u[FS_OOK_SAMPLES];  /* 1200 点放静态区，避免爆 FS_STACK */
     rt_uint16_t n = 0u, i, j;
     rt_uint32_t lo, hi, gap = 0u, split = 0u, total, low_n, high_n;
     rt_uint32_t low_span, high_span;
@@ -97,10 +117,10 @@ static int fs_ook_judge(rt_int32_t ch, rt_uint32_t ms,
 
     while (n < FS_OOK_SAMPLES && !g_stop &&
            ((rt_tick_get() - t0) * 1000u / RT_TICK_PER_SECOND) < ms) {
-        int v = -128;
-        if (cmt_detect_read_rssi(ch, &v) == RT_EOK)
-            rssi_u[n++] = (rt_uint32_t)(v + 128);
-        rt_thread_mdelay(1u);
+        rt_uint8_t raw = 0u;
+        if (fs_read_rssi_raw(ch, &raw) == RT_EOK)
+            rssi_u[n++] = (rt_uint32_t)raw;   /* raw = dBm + 128，差值即 dB 差 */
+        if ((n & 31u) == 0u) rt_thread_yield(); /* 每 32 点让出，避免饿死串口线程 */
     }
     if (n >= FS_OOK_TRIM_PCT * 2u + 1u) {
         for (i = 1u; i < n; i++) {          /* 升序插入排序 */
@@ -127,16 +147,16 @@ static int fs_ook_judge(rt_int32_t ch, rt_uint32_t ms,
         high_span = (hi >= split) ? (rssi_u[hi] - rssi_u[split]) : 0u;
         low_pct = (int)((low_n * 100u) / total);
         if (gap >= FS_OOK_GAP_DBM &&
-            low_n * 100u  >= 10u * total &&
-            high_n * 100u >= 10u * total &&
+            low_n * 100u  >= (rt_uint32_t)FS_OOK_MIN_PCT * total &&
+            high_n * 100u >= (rt_uint32_t)FS_OOK_MIN_PCT * total &&
             low_span  <= FS_OOK_CLUS_SPAN &&
             high_span <= FS_OOK_CLUS_SPAN) {
             is_ook = 1;
-            conf = (int)(75u + (gap > 15u ? 15u : gap));
+            conf = (int)(65u + (gap > 20u ? 30u : gap));
             if (conf > 95) conf = 95;
         } else if (span >= (int)FS_OOK_SPAN_DBM) {
             is_ook = 1;
-            conf = 55;
+            conf = 50;
         }
     }
     if (conf_out) *conf_out = conf;
@@ -144,6 +164,20 @@ static int fs_ook_judge(rt_int32_t ch, rt_uint32_t ms,
     if (span_out) *span_out = span;
     if (low_out)  *low_out  = low_pct;
     return is_ook;
+}
+
+/* 找本频段第一个 ASK/OOK profile 的序号（mod=1），找不到返回 -1。
+ * OOK 信号在 ASK bank 下的 RSSI 包络「有/无」对比最清楚；
+ * 若峰值恰好落在 FSK bank，用它判 OOK 容易被 FSK 解调滤波器抹平。 */
+static int fs_ask_profile(const struct cmt_band_cfg *b)
+{
+    rt_int32_t p;
+    if (!b) return -1;
+    for (p = 0; p < (rt_int32_t)b->profile_num; p++) {
+        const struct cmt_bank_set *bs = b->profiles[p];
+        if (bs && bs->mod == 1u) return (int)p;
+    }
+    return -1;
 }
 
 /* 快速全频段扫频线程 */
@@ -231,10 +265,13 @@ static void fs_thread_entry(void *param)
                 int ook_conf = 0, ook_gap = 0, ook_span = 0, ook_low = 0;
                 int is_ook = 0;
                 if (hit) {
+                    int ook_prof = fs_ask_profile(b);
                     hits++;
                     /* 命中峰值点额外驻留 FS_OOK_MS 只采 RSSI 判 OOK（不开 DOUT），
-                     * 先调谐回峰值频点，再采样序列 */
-                    if (cmt_detect_tune_band(ch, i, (int)best_prof,
+                     * 优先切到 ASK bank（同频点 Frequency Bank 相同，best_chnl 可直接复用），
+                     * 找不到 ASK bank 时退回峰值 profile，再紧采 raw RSSI 判双峰 */
+                    if (ook_prof < 0) ook_prof = (int)best_prof;
+                    if (cmt_detect_tune_band(ch, i, ook_prof,
                                              best_chnl, 1) == RT_EOK) {
                         rt_thread_mdelay(FS_SETTLE_MS);
                         is_ook = fs_ook_judge(ch, FS_OOK_MS, &ook_conf,
