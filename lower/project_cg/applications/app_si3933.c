@@ -28,6 +28,7 @@
  */
 #include "app_si3933.h"
 #include "drv_si3933.h"
+#include "uart1_json.h"
 
 #define LOG_TAG     "si3933.dec"
 #define LOG_LVL     LOG_LVL_DBG
@@ -287,21 +288,29 @@ static void si3933_rule_log(void)
 }
 
 /* ---------------- 帧输出 ---------------- */
-/* 用户弱回调：整帧一次性输出。data[0]=bitNum（不输出），data[1..]=MSB 先组装的字节 */
+/* 用户弱回调：整帧一次性输出。data[0]=bitNum（不输出），data[1..]=MSB 先组装的字节。
+ * 同时经 USART1 NDJSON 主动上报上位机：{"ev":"lf","bits":N,"data":"HEX"}，
+ * data 为不带空格/前缀的连续十六进制串；console 侧仍保留 ulog 可读打印。 */
 rt_weak void si3933_on_frame(const rt_uint8_t *data, rt_size_t len)
 {
-    char hex[SI3933_DATBUF_SIZE * 3u + 16u];
-    rt_size_t i, pos = 0u;
+    char hex[SI3933_DATBUF_SIZE * 3u + 16u];      /* 带空格，供 ulog 可读打印 */
+    char hex_json[SI3933_DATBUF_SIZE * 2u + 4u];  /* 连续 HEX，供 JSON 上报 */
+    rt_size_t i, pos = 0u, jpos = 0u;
 
     if (len <= 1u) return;                  /* data[0] 是 bitNum，无数据字节则不输出 */
-    for (i = 1u; i < len && (pos + 4u) < sizeof(hex); i++)   /* 跳过 data[0]=bitNum */
+    for (i = 1u; i < len &&
+                (pos + 4u) < sizeof(hex) &&
+                (jpos + 3u) < sizeof(hex_json); i++)   /* 跳过 data[0]=bitNum */
     {
-        pos += (rt_size_t)rt_snprintf(hex + pos, sizeof(hex) - pos, "%02X ", data[i]);
+        pos  += (rt_size_t)rt_snprintf(hex + pos, sizeof(hex) - pos, "%02X ", data[i]);
+        jpos += (rt_size_t)rt_snprintf(hex_json + jpos, sizeof(hex_json) - jpos, "%02X", data[i]);
     }
     if (pos > 0u) hex[pos - 1u] = '\0';     /* 去掉末尾空格 */
     else          hex[0] = '\0';
+    hex_json[jpos] = '\0';
 
     LOG_I("LF report(bits=%d): %s", (int)data[0], hex);
+    uart1_json_report_lf((int)data[0], hex_json);
 }
 
 /* 把当前累积的 bits 组装输出；不足 MIN_BITS 丢弃 */
