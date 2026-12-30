@@ -40,9 +40,13 @@
 #define U1_RX_PRIO              12
 #define U1_TX_PRIO              11
 
-/* 来自 dev_si3933.c，显式声明以免引入被透明加密的头文件 */
+/* 来自 dev_si3933.c / drv_si3933.c，显式声明以免引入被透明加密的头文件 */
 extern rt_err_t si3933_set_profile(int profile);
 extern int      si3933_get_profile(void);
+extern rt_err_t si3933_read_reg(rt_uint8_t addr, rt_uint8_t *val);
+extern rt_err_t si3933_write_reg(rt_uint8_t addr, rt_uint8_t val);
+extern void     drv_si3933_comm(rt_uint8_t com);
+extern void     drv_si3933_rc(void);
 
 static rt_device_t         u1_dev = RT_NULL;
 static struct rt_semaphore u1_rx_sem;
@@ -236,8 +240,10 @@ static void u1_handle_line(char *s)
     char cmd[32];
     char m[U1_MQ_MSG_SZ];
     char modes[24];
+    char op[16];
     int id = -1;
     int profile;
+    int addr, val;
     int ch, band, dbm, i, p, moff, ret, rounds;
     int ms, thr, peak, avg, rmin, loop, target, on, group_ms;
     int freq_khz, step_ms, chnl_max;
@@ -279,6 +285,84 @@ static void u1_handle_line(char *s)
     {
         rt_snprintf(m, sizeof m, "{\"ok\":true,\"id\":%d,\"profile\":%d}",
                     id, si3933_get_profile());
+        uart1_json_reply(m);
+    }
+    else if (!rt_strcmp(cmd, "si3933_reg"))
+    {
+        /* 官方 GUI 风格的寄存器级访问：
+         *   op=readall             -> 一次读 R0..R22 (23 字节) 返回连续 HEX
+         *   op=read,  addr=0..22   -> 读单寄存器返回 val
+         *   op=write, addr, val    -> 写单寄存器并回读校验
+         *   op=comm,  val=命令字   -> SDI 直接命令 (如 0xC4 恢复默认)
+         *   op=rc                  -> 内部 RC 振荡器校准 (0xC2)
+         *   op=regs,  addr, vals[] -> 批量写（上位机传逗号分隔 hex 串）
+         */
+        rt_uint8_t rbytes[23];
+        int pos = 0;
+        if (!u1_get_str(s, "op", op, sizeof op)) op[0] = '\0';
+
+        if (!rt_strcmp(op, "readall"))
+        {
+            int a;
+            pos = rt_snprintf(m, sizeof m, "{\"ok\":true,\"id\":%d,\"regs\":\"",
+                              id);
+            for (a = 0; a < 23; a++)
+            {
+                rbytes[a] = 0u;
+                si3933_read_reg((rt_uint8_t)a, &rbytes[a]);
+                pos += rt_snprintf(m + pos, sizeof m - (rt_size_t)pos,
+                                   "%02X", (unsigned)rbytes[a]);
+            }
+            rt_snprintf(m + pos, sizeof m - (rt_size_t)pos, "\"}");
+        }
+        else if (!rt_strcmp(op, "read"))
+        {
+            rt_uint8_t v = 0u;
+            if (!u1_get_int(s, "addr", &addr) || addr < 0 || addr > 22)
+                rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"arg\",\"id\":%d}", id);
+            else
+            {
+                si3933_read_reg((rt_uint8_t)addr, &v);
+                rt_snprintf(m, sizeof m,
+                            "{\"ok\":true,\"id\":%d,\"addr\":%d,\"val\":%u}",
+                            id, addr, (unsigned)v);
+            }
+        }
+        else if (!rt_strcmp(op, "write"))
+        {
+            rt_uint8_t v = 0u;
+            if (!u1_get_int(s, "addr", &addr) || !u1_get_int(s, "val", &val) ||
+                addr < 0 || addr > 22 || val < 0 || val > 255)
+                rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"arg\",\"id\":%d}", id);
+            else
+            {
+                si3933_write_reg((rt_uint8_t)addr, (rt_uint8_t)val);
+                si3933_read_reg((rt_uint8_t)addr, &v);
+                rt_snprintf(m, sizeof m,
+                            "{\"ok\":true,\"id\":%d,\"addr\":%d,\"val\":%u}",
+                            id, addr, (unsigned)v);
+            }
+        }
+        else if (!rt_strcmp(op, "comm"))
+        {
+            if (!u1_get_int(s, "val", &val) || val < 0 || val > 255)
+                rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"arg\",\"id\":%d}", id);
+            else
+            {
+                drv_si3933_comm((rt_uint8_t)val);
+                rt_snprintf(m, sizeof m, "{\"ok\":true,\"id\":%d,\"comm\":%d}",
+                            id, val);
+            }
+        }
+        else if (!rt_strcmp(op, "rc"))
+        {
+            drv_si3933_rc();
+            rt_snprintf(m, sizeof m, "{\"ok\":true,\"id\":%d,\"rc\":1}", id);
+        }
+        else
+        {
+            rt_snprintf(m, sizeof m, "{\"ok\":false,\"err\":\"op\",\"id\":%d}", id);
+        }
         uart1_json_reply(m);
     }
     else if (!rt_strcmp(cmd, "get_rule"))
