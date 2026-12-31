@@ -467,7 +467,6 @@ static void u1_handle_line(char *s)
             p.idle_sample_us = (rt_uint32_t)v;
             si3933_decoder_set_param(&p);
         }
-
         {
             struct si3933_decode_param p;
             rt_uint32_t samples, rounds, skips;

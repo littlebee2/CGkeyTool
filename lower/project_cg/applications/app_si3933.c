@@ -12,7 +12,7 @@
  * 解码逻辑（极简高电平脉宽判别，阈值运行时可配）：
  *   只检测高电平持续时间（下降沿时 = 本沿 ts - 上一上升沿 ts）：
  *     - bit0_min..bit0_max (默认 30..80us)   -> bit 0
- *     - bit1_min..bit1_max (默认 110..180us) -> bit 1
+ *     - bit1_min..bit1_max (默认 85..180us)  -> bit 1
  *     - 其余宽度忽略
  *   无论高电平还是低电平持续超过 idle_us(默认 200us) 即视为进入空闲/帧结束，
  *   将累积的 bits 按 MSB 先组装输出；有效帧至少 min_bits(默认 5) 个 bit，
@@ -79,6 +79,11 @@ static struct si3933_rule s_rule =
 #define SI3933_LEARN_DEADBAND_US  6u      /* 稳定死区：门限变化小于此值不重写参数 */
 #define SI3933_LEARN_STABLE_ROUNDS 4u     /* 连续多少轮落在死区内视为已稳定 */
 #define SI3933_LEARN_PERIOD_STABLE 256u   /* 稳定后降低学习评估频率（常规 64） */
+/* 判决分界偏向 bit0 一侧：split = m0 + (m1-m0)*35%。
+ * 帧尾连续发射时 bit1 高电平脉宽会收窄，若分界取两簇中点(50%)，收窄的 bit1
+ * 会落回 bit0 区间被判成 0（实测 33/33 处误码均为帧尾单向 1->0）。分界压低
+ * 到 35% 给 bit1 留足向下容差，bit0 稳定不会反判为 1。 */
+#define SI3933_LEARN_SPLIT_PCT    35u
 
 static rt_uint16_t s_hist[SI3933_LEARN_BINS];
 static rt_uint32_t s_hist_total;
@@ -372,7 +377,7 @@ static void si3933_learn_step(rt_bool_t force)
     rt_uint64_t best_score = 0u, score, num;
     rt_uint32_t denom;
     rt_uint32_t m0, s0, m1, s1, mean, var;
-    rt_uint32_t min_w;
+    rt_uint32_t min_w, split;
     struct si3933_rule r;
 
     if (s_hist_total < SI3933_LEARN_MIN_SAMPLES) return;
@@ -453,24 +458,20 @@ static void si3933_learn_step(rt_bool_t force)
     m0 = s_learn_m0; s0 = s_learn_s0;
     m1 = s_learn_m1; s1 = s_learn_s1;
 
-    /* 由两簇 ±3σ 推导门限，保证 bit0_max < bit1_min < idle */
+    /* 两簇均值推导门限：外沿用 ±3σ，分界点偏向 bit0 一侧（35%）并仅留 1us 死区。
+     * 帧尾连续发射时 bit1 高电平收窄，分界偏 bit0 可把收窄的 bit1 仍判为 1，
+     * 消除实测中「仅帧尾单向 1->0」误码；bit0 稳定，不会反向误判。 */
     si3933_decoder_get_rule(&r);
     {
         struct si3933_rule cur = r;   /* 当前生效门限，用于稳定死区比较 */
         rt_uint32_t max_diff;
 
+        split = m0 + (m1 - m0) * SI3933_LEARN_SPLIT_PCT / 100u;
         r.bit0_min_us = (m0 > SI3933_LEARN_SIGMA * s0 + SI3933_LEARN_MIN_US)
                         ? (m0 - SI3933_LEARN_SIGMA * s0) : SI3933_LEARN_MIN_US;
-        r.bit0_max_us = m0 + SI3933_LEARN_SIGMA * s0;
-        r.bit1_min_us = (m1 > SI3933_LEARN_SIGMA * s1)
-                        ? (m1 - SI3933_LEARN_SIGMA * s1) : m1;
+        r.bit0_max_us = (split > 1u) ? (split - 1u) : 1u;
+        r.bit1_min_us = split;
         r.bit1_max_us = m1 + SI3933_LEARN_SIGMA * s1;
-        if (r.bit0_max_us >= r.bit1_min_us)
-        {
-            rt_uint32_t mid = (m0 + m1) / 2u;
-            r.bit0_max_us = mid - 1u;
-            r.bit1_min_us = mid;
-        }
         r.idle_us = r.bit1_max_us + (r.bit1_min_us - r.bit0_max_us) + 16u;
         if (r.idle_us > 100000u) r.idle_us = 100000u;
 

@@ -11,8 +11,11 @@
  * 解码逻辑（极简高电平脉宽判别）：
  *   只检测高电平持续时间：
  *     - 30..80us   -> bit 0
- *     - 110..180us -> bit 1
+ *     - 85..180us  -> bit 1
  *     - 其余宽度忽略
+ *   bit0_max 与 bit1_min 之间仅留 5us 死区：实测帧尾连续发射时 bit1 高电平
+ *   会收窄（原 110us 下限导致帧尾最后 2 字节的 bit1 被判成 bit0，出现单向
+ *   1->0 误码），放宽 bit1 下限可兼容收窄脉宽；bit0 稳定不会误判为 1。
  *   无论高电平还是低电平持续超过 200us 即视为进入空闲/帧结束，将累积的
  *   bits 组装输出；有效帧至少 5 个 bit，不足则丢弃。
  */
@@ -41,7 +44,7 @@
 #define SI3933_BIT0_MAX_US  80u
 #endif
 #ifndef SI3933_BIT1_MIN_US
-#define SI3933_BIT1_MIN_US  110u    /* 高电平 110..180us -> bit 1 */
+#define SI3933_BIT1_MIN_US  85u     /* 高电平 85..180us -> bit 1（下限放宽兼容帧尾收窄） */
 #endif
 #ifndef SI3933_BIT1_MAX_US
 #define SI3933_BIT1_MAX_US  180u
