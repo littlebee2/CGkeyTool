@@ -76,14 +76,28 @@ static struct si3933_rule s_rule =
 #define SI3933_LEARN_PERIOD       64u     /* 每积累多少高电平脉冲学习一次 */
 #define SI3933_LEARN_SIGMA        3u      /* 窗口覆盖 ±3σ */
 #define SI3933_LEARN_EMA_Q        4       /* EMA: new=(3*old+cur)/4 */
+#define SI3933_LEARN_DEADBAND_US  6u      /* 稳定死区：门限变化小于此值不重写参数 */
+#define SI3933_LEARN_STABLE_ROUNDS 4u     /* 连续多少轮落在死区内视为已稳定 */
+#define SI3933_LEARN_PERIOD_STABLE 256u   /* 稳定后降低学习评估频率（常规 64） */
 
 static rt_uint16_t s_hist[SI3933_LEARN_BINS];
 static rt_uint32_t s_hist_total;
 static rt_uint32_t s_learn_pulses;
 static rt_uint32_t s_learn_rounds;
+static rt_uint32_t s_learn_skips;         /* 连续稳定（未改参数）轮数 */
 static rt_bool_t   s_auto_learn = RT_TRUE;
 static rt_bool_t   s_learned = RT_FALSE;
 static rt_uint32_t s_learn_m0, s_learn_m1, s_learn_s0, s_learn_s1; /* EMA 后的两簇均值/标准差(us) */
+
+/* 无符号绝对差 / 最大值 */
+static rt_uint32_t si3933_udiff(rt_uint32_t a, rt_uint32_t b)
+{
+    return (a > b) ? (a - b) : (b - a);
+}
+static rt_uint32_t si3933_umax(rt_uint32_t a, rt_uint32_t b)
+{
+    return (a > b) ? a : b;
+}
 
 static struct si3933_decode_stat s_stat;
 static rt_thread_t               s_dec_tid = RT_NULL;
@@ -322,6 +336,7 @@ void si3933_decoder_learn_reset(void)
     s_hist_total = 0u;
     s_learn_pulses = 0u;
     s_learn_rounds = 0u;
+    s_learn_skips = 0u;
     s_learned = RT_FALSE;
     s_learn_m0 = s_learn_m1 = s_learn_s0 = s_learn_s1 = 0u;
 }
@@ -334,16 +349,17 @@ void si3933_decoder_set_auto_learn(rt_bool_t on)
 rt_bool_t si3933_decoder_get_auto_learn(void) { return s_auto_learn; }
 
 void si3933_decoder_get_learn_info(rt_uint32_t *samples, rt_uint32_t *rounds,
-                                   rt_bool_t *learned)
+                                   rt_bool_t *learned, rt_uint32_t *skips)
 {
     if (samples) *samples = s_hist_total;
     if (rounds)  *rounds  = s_learn_rounds;
     if (learned) *learned = s_learned;
+    if (skips)   *skips   = s_learn_skips;
 }
 
 /* 一维 Otsu 双峰分割 + 两簇统计 -> 推导并平滑应用 s_rule。
  * 调用者：解码线程（非 ISR），可被 learn_now 主动触发。 */
-static void si3933_learn_step(void)
+static void si3933_learn_step(rt_bool_t force)
 {
     rt_uint32_t w = 0u;
     rt_uint64_t sw = 0u, sww = 0u;              /* 全直方图 计数 / Σi / Σi² */
@@ -436,29 +452,51 @@ static void si3933_learn_step(void)
 
     /* 由两簇 ±3σ 推导门限，保证 bit0_max < bit1_min < idle */
     si3933_decoder_get_rule(&r);
-    r.bit0_min_us = (m0 > SI3933_LEARN_SIGMA * s0 + SI3933_LEARN_MIN_US)
-                    ? (m0 - SI3933_LEARN_SIGMA * s0) : SI3933_LEARN_MIN_US;
-    r.bit0_max_us = m0 + SI3933_LEARN_SIGMA * s0;
-    r.bit1_min_us = (m1 > SI3933_LEARN_SIGMA * s1)
-                    ? (m1 - SI3933_LEARN_SIGMA * s1) : m1;
-    r.bit1_max_us = m1 + SI3933_LEARN_SIGMA * s1;
-    if (r.bit0_max_us >= r.bit1_min_us)
     {
-        rt_uint32_t mid = (m0 + m1) / 2u;
-        r.bit0_max_us = mid - 1u;
-        r.bit1_min_us = mid;
-    }
-    r.idle_us = r.bit1_max_us + (r.bit1_min_us - r.bit0_max_us) + 16u;
-    if (r.idle_us > 100000u) r.idle_us = 100000u;
+        struct si3933_rule cur = r;   /* 当前生效门限，用于稳定死区比较 */
+        rt_uint32_t max_diff;
 
-    if (si3933_decoder_set_rule(&r) == 0)
-    {
-        s_learned = RT_TRUE;
-        s_learn_rounds++;
-        LOG_I("auto-learn #%d: bit0=%d..%dus bit1=%d..%dus idle>%dus (m0=%d s0=%d m1=%d s1=%d)",
-              (int)s_learn_rounds, (int)r.bit0_min_us, (int)r.bit0_max_us,
-              (int)r.bit1_min_us, (int)r.bit1_max_us, (int)r.idle_us,
-              (int)m0, (int)s0, (int)m1, (int)s1);
+        r.bit0_min_us = (m0 > SI3933_LEARN_SIGMA * s0 + SI3933_LEARN_MIN_US)
+                        ? (m0 - SI3933_LEARN_SIGMA * s0) : SI3933_LEARN_MIN_US;
+        r.bit0_max_us = m0 + SI3933_LEARN_SIGMA * s0;
+        r.bit1_min_us = (m1 > SI3933_LEARN_SIGMA * s1)
+                        ? (m1 - SI3933_LEARN_SIGMA * s1) : m1;
+        r.bit1_max_us = m1 + SI3933_LEARN_SIGMA * s1;
+        if (r.bit0_max_us >= r.bit1_min_us)
+        {
+            rt_uint32_t mid = (m0 + m1) / 2u;
+            r.bit0_max_us = mid - 1u;
+            r.bit1_min_us = mid;
+        }
+        r.idle_us = r.bit1_max_us + (r.bit1_min_us - r.bit0_max_us) + 16u;
+        if (r.idle_us > 100000u) r.idle_us = 100000u;
+
+        /* 稳定死区：已收敛且新门限与当前相差不大时，不重写参数、不刷日志，
+         * 只衰减直方图以保持对真实漂移的跟踪能力，避免稳定后频繁改动。 */
+        max_diff = si3933_udiff(r.bit0_min_us, cur.bit0_min_us);
+        max_diff = si3933_umax(max_diff, si3933_udiff(r.bit0_max_us, cur.bit0_max_us));
+        max_diff = si3933_umax(max_diff, si3933_udiff(r.bit1_min_us, cur.bit1_min_us));
+        max_diff = si3933_umax(max_diff, si3933_udiff(r.bit1_max_us, cur.bit1_max_us));
+        max_diff = si3933_umax(max_diff, si3933_udiff(r.idle_us, cur.idle_us));
+        if (!force && s_learned && max_diff < SI3933_LEARN_DEADBAND_US)
+        {
+            s_learn_skips++;
+            /* 直方图减半衰减：逐步淡忘早期错误样本，跟踪漂移 */
+            for (i = 0u; i < SI3933_LEARN_BINS; i++) s_hist[i] >>= 1;
+            s_hist_total >>= 1;
+            return;
+        }
+
+        if (si3933_decoder_set_rule(&r) == 0)
+        {
+            s_learned = RT_TRUE;
+            s_learn_skips = 0u;
+            s_learn_rounds++;
+            LOG_I("auto-learn #%d: bit0=%d..%dus bit1=%d..%dus idle>%dus (m0=%d s0=%d m1=%d s1=%d)",
+                  (int)s_learn_rounds, (int)r.bit0_min_us, (int)r.bit0_max_us,
+                  (int)r.bit1_min_us, (int)r.bit1_max_us, (int)r.idle_us,
+                  (int)m0, (int)s0, (int)m1, (int)s1);
+        }
     }
     /* 直方图减半衰减：逐步淡忘早期错误样本，跟踪漂移 */
     for (i = 0u; i < SI3933_LEARN_BINS; i++) s_hist[i] >>= 1;
@@ -475,16 +513,21 @@ static void si3933_learn_feed(rt_uint32_t dur_us)
     if (s_hist[bin] < 0xFFFFu) s_hist[bin]++;
     s_hist_total++;
     s_learn_pulses++;
-    if (s_learn_pulses >= SI3933_LEARN_PERIOD)
+    /* 连续多轮落在死区内视为已稳定，降低评估频率；一旦漂移超死区会立即恢复写入 */
     {
-        s_learn_pulses = 0u;
-        si3933_learn_step();
+        rt_uint32_t period = (s_learn_skips >= SI3933_LEARN_STABLE_ROUNDS)
+                             ? SI3933_LEARN_PERIOD_STABLE : SI3933_LEARN_PERIOD;
+        if (s_learn_pulses >= period)
+        {
+            s_learn_pulses = 0u;
+            si3933_learn_step(RT_FALSE);
+        }
     }
 }
 
 void si3933_decoder_learn_now(void)
 {
-    si3933_learn_step();
+    si3933_learn_step(RT_TRUE);
 }
 
 static void si3933_rule_log(void)
@@ -687,8 +730,9 @@ static void si3933_dec(int argc, char **argv)
               (int)s_stat.frames, (int)s_stat.bits, (int)s_stat.bytes,
               (int)s_stat.dropped, (int)s_stat.edges, (int)s_stat.overflow,
               (int)s_stat.awake, (int)s_stat.sleep);
-        LOG_I("learn : auto=%d learned=%d samples=%d rounds=%d",
-              (int)s_auto_learn, (int)s_learned, (int)s_hist_total, (int)s_learn_rounds);
+        LOG_I("learn : auto=%d learned=%d samples=%d rounds=%d skips=%d",
+              (int)s_auto_learn, (int)s_learned, (int)s_hist_total, (int)s_learn_rounds,
+              (int)s_learn_skips);
         LOG_I("usage: si3933_dec [start|stop|reset|resetstat|debug <0|1>|rate <us>|idle <us>|auto <0|1>|learn [now|reset]|rule ...]");
         return;
     }

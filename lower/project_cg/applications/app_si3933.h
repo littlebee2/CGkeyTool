@@ -120,7 +120,7 @@ rt_bool_t si3933_decoder_get_auto_learn(void);
 void      si3933_decoder_learn_reset(void);   /* 清空学习直方图/收敛状态 */
 void      si3933_decoder_learn_now(void);     /* 立即用已有样本执行一轮学习 */
 void      si3933_decoder_get_learn_info(rt_uint32_t *samples, rt_uint32_t *rounds,
-                                        rt_bool_t *learned);
+                                        rt_bool_t *learned, rt_uint32_t *skips);
 
 /* 用户可重写：一帧数据输出时回调（默认 ulog 打印），data[0]=bitNum, data[1..]=字节 */
 rt_weak void si3933_on_frame(const rt_uint8_t *data, rt_size_t len);

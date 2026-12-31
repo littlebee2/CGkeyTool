@@ -407,19 +407,19 @@ static void u1_handle_line(char *s)
     else if (!rt_strcmp(cmd, "get_rule"))
     {
         struct si3933_rule r;
-        rt_uint32_t samples, rounds;
+        rt_uint32_t samples, rounds, skips;
         rt_bool_t learned;
         si3933_decoder_get_rule(&r);
-        si3933_decoder_get_learn_info(&samples, &rounds, &learned);
+        si3933_decoder_get_learn_info(&samples, &rounds, &learned, &skips);
         rt_snprintf(m, sizeof m,
                     "{\"ok\":true,\"id\":%d,\"b0min\":%d,\"b0max\":%d,"
                     "\"b1min\":%d,\"b1max\":%d,\"idle\":%d,\"minbits\":%d,"
-                    "\"auto\":%d,\"learned\":%d,\"samples\":%d,\"rounds\":%d}",
+                    "\"auto\":%d,\"learned\":%d,\"samples\":%d,\"rounds\":%d,\"skips\":%d}",
                     id, (int)r.bit0_min_us, (int)r.bit0_max_us,
                     (int)r.bit1_min_us, (int)r.bit1_max_us,
                     (int)r.idle_us, (int)r.min_bits,
                     (int)si3933_decoder_get_auto_learn(), (int)learned,
-                    (int)samples, (int)rounds);
+                    (int)samples, (int)rounds, (int)skips);
         uart1_json_reply(m);
     }
     else if (!rt_strcmp(cmd, "set_rule"))
@@ -457,19 +457,19 @@ static void u1_handle_line(char *s)
             si3933_decoder_learn_now();
 
         {
-            rt_uint32_t samples, rounds;
+            rt_uint32_t samples, rounds, skips;
             rt_bool_t learned;
             si3933_decoder_get_rule(&r);
-            si3933_decoder_get_learn_info(&samples, &rounds, &learned);
+            si3933_decoder_get_learn_info(&samples, &rounds, &learned, &skips);
             rt_snprintf(m, sizeof m,
                         "{\"ok\":true,\"id\":%d,\"b0min\":%d,\"b0max\":%d,"
                         "\"b1min\":%d,\"b1max\":%d,\"idle\":%d,\"minbits\":%d,"
-                        "\"auto\":%d,\"learned\":%d,\"samples\":%d,\"rounds\":%d}",
+                        "\"auto\":%d,\"learned\":%d,\"samples\":%d,\"rounds\":%d,\"skips\":%d}",
                         id, (int)r.bit0_min_us, (int)r.bit0_max_us,
                         (int)r.bit1_min_us, (int)r.bit1_max_us,
                         (int)r.idle_us, (int)r.min_bits,
                         (int)si3933_decoder_get_auto_learn(), (int)learned,
-                        (int)samples, (int)rounds);
+                        (int)samples, (int)rounds, (int)skips);
             uart1_json_reply(m);
         }
     }
