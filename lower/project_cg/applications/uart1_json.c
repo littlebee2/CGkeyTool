@@ -365,6 +365,45 @@ static void u1_handle_line(char *s)
         }
         uart1_json_reply(m);
     }
+    else if (!rt_strcmp(cmd, "si3933_config"))
+    {
+        /* 整份配置 JSON 读写（扁平键值 r0..r22，零 malloc，复用 u1_get_int）：
+         *   {"cmd":"si3933_config","op":"get"}                 -> 回读整份 r0..r22
+         *   {"cmd":"si3933_config","op":"set","r0":..,...}     -> 逐寄存器写入未传的保持原值，
+         *                                                         只读寄存器自动跳过，回读整份返回
+         * 只读寄存器：R10..R15(RSSI/F_WAKE/校准)、R20(reserved)、R22(RC_OSC_TAPS_EXTD)。 */
+        static const char ro_mask[23] = {
+            0,0,0,0,0,0,0,0,0,0, 1,1,1,1,1,1, 0,0,0,0, 1,0,1
+        };
+        rt_uint8_t rb[23];
+        char key[8];
+        int a, pos, skipped = 0;
+
+        if (!u1_get_str(s, "op", op, sizeof op)) op[0] = '\0';
+
+        if (!rt_strcmp(op, "set"))
+        {
+            for (a = 0; a < 23; a++)
+            {
+                rt_snprintf(key, sizeof key, "r%d", a);
+                if (!u1_get_int(s, key, &val) || val < 0 || val > 255) continue;
+                if (ro_mask[a]) { skipped++; continue; }
+                si3933_write_reg((rt_uint8_t)a, (rt_uint8_t)val);
+            }
+        }
+        pos = rt_snprintf(m, sizeof m, "{\"ok\":true,\"id\":%d,\"skipped\":%d",
+                          id, skipped);
+        for (a = 0; a < 23; a++)
+        {
+            if (pos >= (int)sizeof m - 24) break;
+            rb[a] = 0u;
+            si3933_read_reg((rt_uint8_t)a, &rb[a]);
+            pos += rt_snprintf(m + pos, sizeof m - (rt_size_t)pos,
+                               ",\"r%d\":%u", a, (unsigned)rb[a]);
+        }
+        rt_snprintf(m + pos, sizeof m - (rt_size_t)pos, "}");
+        uart1_json_reply(m);
+    }
     else if (!rt_strcmp(cmd, "get_rule"))
     {
         struct si3933_rule r;
