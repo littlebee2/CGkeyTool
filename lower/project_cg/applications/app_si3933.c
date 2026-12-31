@@ -246,6 +246,9 @@ void si3933_decoder_set_param(const struct si3933_decode_param *in)
                                                                   : s_param.idle_sample_us);
     s_param.debug_edges = in->debug_edges ? 1u : 0u;
 
+    /* 关闭降频(idle_sample_us=0)时立即常驻高频，避免首个边沿仍经历一次提频切换 */
+    if (s_param.idle_sample_us == 0u) s_fast_mode = RT_TRUE;
+
     if (s_running)
     {
         si3933_sample_timer_set_period(s_fast_mode ? s_param.sample_us :

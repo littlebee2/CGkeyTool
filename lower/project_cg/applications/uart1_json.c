@@ -407,19 +407,23 @@ static void u1_handle_line(char *s)
     else if (!rt_strcmp(cmd, "get_rule"))
     {
         struct si3933_rule r;
+        struct si3933_decode_param p;
         rt_uint32_t samples, rounds, skips;
         rt_bool_t learned;
         si3933_decoder_get_rule(&r);
+        si3933_decoder_get_param(&p);
         si3933_decoder_get_learn_info(&samples, &rounds, &learned, &skips);
         rt_snprintf(m, sizeof m,
                     "{\"ok\":true,\"id\":%d,\"b0min\":%d,\"b0max\":%d,"
                     "\"b1min\":%d,\"b1max\":%d,\"idle\":%d,\"minbits\":%d,"
-                    "\"auto\":%d,\"learned\":%d,\"samples\":%d,\"rounds\":%d,\"skips\":%d}",
+                    "\"auto\":%d,\"learned\":%d,\"samples\":%d,\"rounds\":%d,\"skips\":%d,"
+                    "\"idle_sample\":%d}",
                     id, (int)r.bit0_min_us, (int)r.bit0_max_us,
                     (int)r.bit1_min_us, (int)r.bit1_max_us,
                     (int)r.idle_us, (int)r.min_bits,
                     (int)si3933_decoder_get_auto_learn(), (int)learned,
-                    (int)samples, (int)rounds, (int)skips);
+                    (int)samples, (int)rounds, (int)skips,
+                    (int)p.idle_sample_us);
         uart1_json_reply(m);
     }
     else if (!rt_strcmp(cmd, "set_rule"))
@@ -455,21 +459,33 @@ static void u1_handle_line(char *s)
             si3933_decoder_learn_reset();
         if (u1_get_int(s, "learn", &v) && v)
             si3933_decoder_learn_now();
+        /* 空闲降频控制：idle_sample=0 禁用降频(常驻高频采样)，2..500=空闲采样周期 us */
+        if (u1_get_int(s, "idle_sample", &v))
+        {
+            struct si3933_decode_param p;
+            si3933_decoder_get_param(&p);
+            p.idle_sample_us = (rt_uint32_t)v;
+            si3933_decoder_set_param(&p);
+        }
 
         {
+            struct si3933_decode_param p;
             rt_uint32_t samples, rounds, skips;
             rt_bool_t learned;
             si3933_decoder_get_rule(&r);
+            si3933_decoder_get_param(&p);
             si3933_decoder_get_learn_info(&samples, &rounds, &learned, &skips);
             rt_snprintf(m, sizeof m,
                         "{\"ok\":true,\"id\":%d,\"b0min\":%d,\"b0max\":%d,"
                         "\"b1min\":%d,\"b1max\":%d,\"idle\":%d,\"minbits\":%d,"
-                        "\"auto\":%d,\"learned\":%d,\"samples\":%d,\"rounds\":%d,\"skips\":%d}",
+                        "\"auto\":%d,\"learned\":%d,\"samples\":%d,\"rounds\":%d,\"skips\":%d,"
+                        "\"idle_sample\":%d}",
                         id, (int)r.bit0_min_us, (int)r.bit0_max_us,
                         (int)r.bit1_min_us, (int)r.bit1_max_us,
                         (int)r.idle_us, (int)r.min_bits,
                         (int)si3933_decoder_get_auto_learn(), (int)learned,
-                        (int)samples, (int)rounds, (int)skips);
+                        (int)samples, (int)rounds, (int)skips,
+                        (int)p.idle_sample_us);
             uart1_json_reply(m);
         }
     }
