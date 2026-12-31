@@ -63,6 +63,28 @@ static struct si3933_rule s_rule =
     .min_bits    = SI3933_MIN_BITS,
 };
 
+/* ---------------- 自动学习高电平门限 ----------------
+ * 独立于 s_rule 统计所有高电平脉宽直方图，用一维 Otsu 求两簇最佳分割阈值，
+ * 由各簇均值/标准差推导 bit0/bit1 窗口与 idle，EMA 平滑收敛。
+ * 初始门限即使错误，只要收到足够真实脉宽即可自动收敛到正确门限。 */
+#define SI3933_LEARN_BIN_US       2u      /* 直方图分辨率 2us */
+#define SI3933_LEARN_BINS         256u    /* 覆盖 0..512us */
+#define SI3933_LEARN_MIN_US       12u     /* 有效高电平下限 */
+#define SI3933_LEARN_MAX_US       (SI3933_LEARN_BINS * SI3933_LEARN_BIN_US)
+#define SI3933_LEARN_MIN_SAMPLES  48u     /* 触发学习的最小样本数 */
+#define SI3933_LEARN_MIN_SEP_US   24u     /* 两簇中心最小间隔 */
+#define SI3933_LEARN_PERIOD       64u     /* 每积累多少高电平脉冲学习一次 */
+#define SI3933_LEARN_SIGMA        3u      /* 窗口覆盖 ±3σ */
+#define SI3933_LEARN_EMA_Q        4       /* EMA: new=(3*old+cur)/4 */
+
+static rt_uint16_t s_hist[SI3933_LEARN_BINS];
+static rt_uint32_t s_hist_total;
+static rt_uint32_t s_learn_pulses;
+static rt_uint32_t s_learn_rounds;
+static rt_bool_t   s_auto_learn = RT_TRUE;
+static rt_bool_t   s_learned = RT_FALSE;
+static rt_uint32_t s_learn_m0, s_learn_m1, s_learn_s0, s_learn_s1; /* EMA 后的两簇均值/标准差(us) */
+
 static struct si3933_decode_stat s_stat;
 static rt_thread_t               s_dec_tid = RT_NULL;
 static volatile rt_bool_t        s_running = RT_FALSE;
@@ -279,6 +301,192 @@ void si3933_decoder_reset_rule(void)
     (void)si3933_decoder_set_rule(&d);
 }
 
+/* 整数平方根（牛顿迭代，输入 <= 2^32） */
+static rt_uint32_t si3933_isqrt(rt_uint32_t x)
+{
+    rt_uint32_t r = x, t;
+    if (x == 0u) return 0u;
+    t = r + 1u;
+    while (t < r)
+    {
+        r = t;
+        t = (r + x / r) >> 1;
+    }
+    return r;
+}
+
+/* 清空学习状态 */
+void si3933_decoder_learn_reset(void)
+{
+    rt_memset(s_hist, 0, sizeof(s_hist));
+    s_hist_total = 0u;
+    s_learn_pulses = 0u;
+    s_learn_rounds = 0u;
+    s_learned = RT_FALSE;
+    s_learn_m0 = s_learn_m1 = s_learn_s0 = s_learn_s1 = 0u;
+}
+
+void si3933_decoder_set_auto_learn(rt_bool_t on)
+{
+    s_auto_learn = on ? RT_TRUE : RT_FALSE;
+    if (!s_auto_learn) si3933_decoder_learn_reset();
+}
+rt_bool_t si3933_decoder_get_auto_learn(void) { return s_auto_learn; }
+
+void si3933_decoder_get_learn_info(rt_uint32_t *samples, rt_uint32_t *rounds,
+                                   rt_bool_t *learned)
+{
+    if (samples) *samples = s_hist_total;
+    if (rounds)  *rounds  = s_learn_rounds;
+    if (learned) *learned = s_learned;
+}
+
+/* 一维 Otsu 双峰分割 + 两簇统计 -> 推导并平滑应用 s_rule。
+ * 调用者：解码线程（非 ISR），可被 learn_now 主动触发。 */
+static void si3933_learn_step(void)
+{
+    rt_uint32_t w = 0u;
+    rt_uint64_t sw = 0u, sww = 0u;              /* 全直方图 计数 / Σi / Σi² */
+    rt_uint32_t w0, w1;
+    rt_uint64_t sw0, sw1;
+    rt_uint32_t i, lo, hi, best_t = 0u;
+    rt_uint64_t best_score = 0u, score, num;
+    rt_uint32_t denom;
+    rt_uint32_t m0, s0, m1, s1, mean, var;
+    rt_uint32_t min_w;
+    struct si3933_rule r;
+
+    if (s_hist_total < SI3933_LEARN_MIN_SAMPLES) return;
+
+    lo = SI3933_LEARN_MIN_US / SI3933_LEARN_BIN_US;
+    hi = SI3933_LEARN_BINS - 1u;
+    for (i = 0u; i < SI3933_LEARN_BINS; i++)
+    {
+        rt_uint32_t h = s_hist[i];
+        w  += h;
+        sw += (rt_uint64_t)h * i;
+        sww += (rt_uint64_t)h * i * i;
+    }
+    if (w == 0u) return;
+    min_w = w / 8u;
+    if (min_w < 2u) min_w = 2u;
+
+    /* 遍历分割点 t，最大化类间方差 (w0*w1*(mu0-mu1)^2) */
+    w0 = 0u; sw0 = 0u;
+    for (i = 0u; i < hi; i++)
+    {
+        w0  += s_hist[i];
+        sw0 += (rt_uint64_t)s_hist[i] * i;
+        w1  = w - w0;
+        sw1 = sw - sw0;
+        if (w0 < min_w || w1 < min_w) continue;
+        num = (rt_uint64_t)w0 * sw1 - (rt_uint64_t)w1 * sw0;
+        num *= num;
+        denom = w0 * w1;
+        score = num / denom;
+        if (score > best_score)
+        {
+            best_score = score;
+            best_t = i;
+        }
+    }
+    if (best_score == 0u) return;
+
+    /* 计算低簇(<=best_t)、高簇(>best_t)的均值与标准差（us） */
+    w0 = 0u; sw0 = 0u;
+    for (i = 0u; i <= best_t; i++) { w0 += s_hist[i]; sw0 += (rt_uint64_t)s_hist[i] * i; }
+    w1 = w - w0; sw1 = sw - sw0;
+    if (w0 < min_w || w1 < min_w) return;
+
+    {
+        rt_uint64_t sww0 = 0u;
+        for (i = 0u; i <= best_t; i++) sww0 += (rt_uint64_t)s_hist[i] * i * i;
+        mean = sw0 / w0;
+        var  = (rt_uint32_t)(sww0 / w0);
+        var  = (var > mean * mean) ? (var - mean * mean) : 0u;
+        m0 = (mean * SI3933_LEARN_BIN_US) + SI3933_LEARN_BIN_US / 2u;
+        s0 = si3933_isqrt(var) * SI3933_LEARN_BIN_US;
+    }
+    {
+        rt_uint64_t sww1 = 0u;
+        for (i = best_t + 1u; i < SI3933_LEARN_BINS; i++) sww1 += (rt_uint64_t)s_hist[i] * i * i;
+        mean = sw1 / w1;
+        var  = (rt_uint32_t)(sww1 / w1);
+        var  = (var > mean * mean) ? (var - mean * mean) : 0u;
+        m1 = (mean * SI3933_LEARN_BIN_US) + SI3933_LEARN_BIN_US / 2u;
+        s1 = si3933_isqrt(var) * SI3933_LEARN_BIN_US;
+    }
+    if (m1 <= m0 || (m1 - m0) < SI3933_LEARN_MIN_SEP_US) return;  /* 非双峰，不学 */
+
+    /* EMA 平滑收敛：抑制单次噪声、避免门限来回跳 */
+    if (!s_learned)
+    {
+        s_learn_m0 = m0; s_learn_s0 = s0;
+        s_learn_m1 = m1; s_learn_s1 = s1;
+    }
+    else
+    {
+        s_learn_m0 = (s_learn_m0 * (SI3933_LEARN_EMA_Q - 1) + m0) / SI3933_LEARN_EMA_Q;
+        s_learn_s0 = (s_learn_s0 * (SI3933_LEARN_EMA_Q - 1) + s0) / SI3933_LEARN_EMA_Q;
+        s_learn_m1 = (s_learn_m1 * (SI3933_LEARN_EMA_Q - 1) + m1) / SI3933_LEARN_EMA_Q;
+        s_learn_s1 = (s_learn_s1 * (SI3933_LEARN_EMA_Q - 1) + s1) / SI3933_LEARN_EMA_Q;
+    }
+    m0 = s_learn_m0; s0 = s_learn_s0;
+    m1 = s_learn_m1; s1 = s_learn_s1;
+
+    /* 由两簇 ±3σ 推导门限，保证 bit0_max < bit1_min < idle */
+    si3933_decoder_get_rule(&r);
+    r.bit0_min_us = (m0 > SI3933_LEARN_SIGMA * s0 + SI3933_LEARN_MIN_US)
+                    ? (m0 - SI3933_LEARN_SIGMA * s0) : SI3933_LEARN_MIN_US;
+    r.bit0_max_us = m0 + SI3933_LEARN_SIGMA * s0;
+    r.bit1_min_us = (m1 > SI3933_LEARN_SIGMA * s1)
+                    ? (m1 - SI3933_LEARN_SIGMA * s1) : m1;
+    r.bit1_max_us = m1 + SI3933_LEARN_SIGMA * s1;
+    if (r.bit0_max_us >= r.bit1_min_us)
+    {
+        rt_uint32_t mid = (m0 + m1) / 2u;
+        r.bit0_max_us = mid - 1u;
+        r.bit1_min_us = mid;
+    }
+    r.idle_us = r.bit1_max_us + (r.bit1_min_us - r.bit0_max_us) + 16u;
+    if (r.idle_us > 100000u) r.idle_us = 100000u;
+
+    if (si3933_decoder_set_rule(&r) == 0)
+    {
+        s_learned = RT_TRUE;
+        s_learn_rounds++;
+        LOG_I("auto-learn #%d: bit0=%d..%dus bit1=%d..%dus idle>%dus (m0=%d s0=%d m1=%d s1=%d)",
+              (int)s_learn_rounds, (int)r.bit0_min_us, (int)r.bit0_max_us,
+              (int)r.bit1_min_us, (int)r.bit1_max_us, (int)r.idle_us,
+              (int)m0, (int)s0, (int)m1, (int)s1);
+    }
+    /* 直方图减半衰减：逐步淡忘早期错误样本，跟踪漂移 */
+    for (i = 0u; i < SI3933_LEARN_BINS; i++) s_hist[i] >>= 1;
+    s_hist_total >>= 1;
+}
+
+/* 采集一条高电平脉宽到学习直方图；积累足够脉冲触发一次学习 */
+static void si3933_learn_feed(rt_uint32_t dur_us)
+{
+    rt_uint32_t bin;
+    if (!s_auto_learn) return;
+    if (dur_us < SI3933_LEARN_MIN_US || dur_us >= SI3933_LEARN_MAX_US) return;
+    bin = dur_us / SI3933_LEARN_BIN_US;
+    if (s_hist[bin] < 0xFFFFu) s_hist[bin]++;
+    s_hist_total++;
+    s_learn_pulses++;
+    if (s_learn_pulses >= SI3933_LEARN_PERIOD)
+    {
+        s_learn_pulses = 0u;
+        si3933_learn_step();
+    }
+}
+
+void si3933_decoder_learn_now(void)
+{
+    si3933_learn_step();
+}
+
 static void si3933_rule_log(void)
 {
     LOG_I("rule: bit0=%d..%dus bit1=%d..%dus idle>%dus min_bits=%d",
@@ -364,6 +572,11 @@ static void si3933_edge_process(rt_uint32_t ts_cyc, rt_uint8_t level)
     prev_level = s_prev_level;
     s_prev_edge_tick = ts_cyc;
     s_prev_level = level;
+
+    /* 自动学习：在任何门限判决之前采集真实高电平脉宽（即使当前 idle 偏小
+     * 导致误判，也能采集到真实 bit1 脉宽，保证"一开始错、后面一定对"） */
+    if (prev_level == HIGH_LEVEL)
+        si3933_learn_feed(dur_us);
 
     /* 高/低电平任一持续 > idle_us -> 空闲，输出之前累积的帧 */
     if (dur_us > s_rule.idle_us)
@@ -474,13 +687,33 @@ static void si3933_dec(int argc, char **argv)
               (int)s_stat.frames, (int)s_stat.bits, (int)s_stat.bytes,
               (int)s_stat.dropped, (int)s_stat.edges, (int)s_stat.overflow,
               (int)s_stat.awake, (int)s_stat.sleep);
-        LOG_I("usage: si3933_dec [start|stop|reset|resetstat|debug <0|1>|rate <us>|idle <us>|rule ...]");
+        LOG_I("learn : auto=%d learned=%d samples=%d rounds=%d",
+              (int)s_auto_learn, (int)s_learned, (int)s_hist_total, (int)s_learn_rounds);
+        LOG_I("usage: si3933_dec [start|stop|reset|resetstat|debug <0|1>|rate <us>|idle <us>|auto <0|1>|learn [now|reset]|rule ...]");
         return;
     }
     if (rt_strcmp(argv[1], "start") == 0)      { si3933_decoder_start(); }
     else if (rt_strcmp(argv[1], "stop") == 0)  { si3933_decoder_stop(); }
     else if (rt_strcmp(argv[1], "reset") == 0) { si3933_decoder_reset(); LOG_I("decoder reset"); }
     else if (rt_strcmp(argv[1], "resetstat") == 0) { si3933_decoder_reset_stat(); LOG_I("stat reset"); }
+    else if (rt_strcmp(argv[1], "auto") == 0 && argc >= 3)
+    {
+        si3933_decoder_set_auto_learn(atoi(argv[2]) ? RT_TRUE : RT_FALSE);
+        LOG_I("auto-learn = %d", (int)s_auto_learn);
+    }
+    else if (rt_strcmp(argv[1], "learn") == 0)
+    {
+        if (argc >= 3 && rt_strcmp(argv[2], "reset") == 0)
+        {
+            si3933_decoder_learn_reset();
+            LOG_I("learn reset");
+        }
+        else
+        {
+            si3933_decoder_learn_now();
+            si3933_rule_log();
+        }
+    }
     else if (rt_strcmp(argv[1], "debug") == 0 && argc >= 3)
     {
         s_param.debug_edges = (rt_uint8_t)atoi(argv[2]) ? 1u : 0u;

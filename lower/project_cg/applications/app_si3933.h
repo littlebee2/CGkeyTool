@@ -113,6 +113,15 @@ void si3933_decoder_get_rule(struct si3933_rule *out);
 int  si3933_decoder_set_rule(const struct si3933_rule *in);
 void si3933_decoder_reset_rule(void);
 
+/* 高电平门限自动学习（Otsu 双峰自适应，默认开启）：
+ * 独立统计真实高电平脉宽，自动推导 bit0/bit1 门限与 idle，收敛后解码稳定正确。 */
+void      si3933_decoder_set_auto_learn(rt_bool_t on);
+rt_bool_t si3933_decoder_get_auto_learn(void);
+void      si3933_decoder_learn_reset(void);   /* 清空学习直方图/收敛状态 */
+void      si3933_decoder_learn_now(void);     /* 立即用已有样本执行一轮学习 */
+void      si3933_decoder_get_learn_info(rt_uint32_t *samples, rt_uint32_t *rounds,
+                                        rt_bool_t *learned);
+
 /* 用户可重写：一帧数据输出时回调（默认 ulog 打印），data[0]=bitNum, data[1..]=字节 */
 rt_weak void si3933_on_frame(const rt_uint8_t *data, rt_size_t len);
 
